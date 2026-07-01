@@ -1,0 +1,9 @@
+# snapshot / volume scratch
+*.tar
+*.snap
+snapshots/
+.data/
+# local certs
+*.pem
+*.crt
+*.key
