@@ -1,0 +1,21 @@
+# Mirrors the seed compose against the cloned data dirs; distinct OpenSearch
+# host port so seed and clone never collide with each other or the suite stack.
+services:
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: secret
+      MARIADB_DATABASE: lab
+    volumes: ["./.data/clone/db:/var/lib/mysql"]
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--dir", "/data"]
+    volumes: ["./.data/clone/valkey:/data"]
+  opensearch:
+    image: opensearchproject/opensearch:1.3.20
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms256m -Xmx256m"
+    volumes: ["./.data/clone/os:/usr/share/opensearch/data"]
+    ports: ["49242:9200"]
