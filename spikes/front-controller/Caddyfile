@@ -1,0 +1,9 @@
+{
+	auto_https off
+	frankenphp
+}
+
+:80 {
+	root * /app/public/Yves
+	php_server
+}

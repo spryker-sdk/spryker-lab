@@ -1,0 +1,15 @@
+# Suite mounted read-only so the container can never modify ~/www/suite.
+# No datastores are started: the goal is to prove FrankenPHP executes the front
+# controller, not to render a working page. A read-only-cache write error or a
+# "cannot connect to <service>" exception both prove the app bootstrapped.
+services:
+  app:
+    image: lab-frankenphp:debian
+    ports: ["8081:80"]
+    volumes:
+      - ${SUITE_DIR:-${HOME}/www/suite}:/app:ro
+      - ./Caddyfile:/etc/frankenphp/Caddyfile:ro
+    environment:
+      APPLICATION_ENV: docker.dev
+      APPLICATION_STORE: DE
+      APPLICATION_CODE_BUCKET: DE
