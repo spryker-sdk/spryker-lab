@@ -1,7 +1,18 @@
 FROM dunglas/frankenphp:1-php8.4-bookworm
 
-# mlocati install-php-extensions ships in the FrankenPHP image
+# Composer, for the authoritative platform-reqs check against the real suite.
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+# Core runtime set (mlocati install-php-extensions ships in the FrankenPHP image).
+# Derived from suite root composer.json require + the DB drivers for both engines.
 RUN install-php-extensions \
-    pdo_pgsql pdo_mysql intl gd bcmath redis amqp opcache sockets pcntl zip
+    pdo_pgsql pgsql pdo_mysql mysqli intl gd bcmath gmp redis amqp \
+    opcache sockets pcntl zip mbstring readline yaml uuid sodium curl \
+    ftp grpc
+
+# Compiled-but-off dev/observability extensions; allowed to be evaluated
+# separately so a failure here is a recorded finding, not a hard build stop.
+RUN install-php-extensions xdebug opentelemetry || \
+    echo "WARN: xdebug/opentelemetry did not install on debian" >&2
 
 COPY public /app/public
