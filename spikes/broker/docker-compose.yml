@@ -1,0 +1,25 @@
+# No host port publishing for AMQP — the PHP runner attaches to this compose
+# network and addresses each broker by service name on internal ports (5672 AMQP,
+# 15672 mgmt API). This avoids colliding with the running suite stack on :5672.
+# Fixed project name => deterministic network name (broker_default).
+#
+# guest is loopback-only in RabbitMQ; Spryker uses spryker/secret and the mgmt
+# API, so we set the real user and use the -management image.
+#
+# FINDING: cloudamqp/lavinmq:2.0.0 does NOT honour LAVINMQ_DEFAULT_USER /
+# LAVINMQ_DEFAULT_PASSWORD on boot — logs show "Created user=guest" and later
+# "User \"spryker\" not found" (403 ACCESS_REFUSED) when roundtrip.php connects
+# as spryker/secret. Falling back to LavinMQ's default guest/guest per the
+# spike brief; unlike RabbitMQ, LavinMQ permits remote guest logins. This is
+# itself a deploy-config-parity finding, not a spike failure.
+services:
+  lavinmq:
+    image: cloudamqp/lavinmq:2.0.0   # pin, not :latest (":2.0" tag does not exist upstream)
+    environment:
+      LAVINMQ_DEFAULT_USER: spryker      # NOT honoured by this image — kept for documentation
+      LAVINMQ_DEFAULT_PASSWORD: secret   # actual runtime creds fall back to guest/guest
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: spryker
+      RABBITMQ_DEFAULT_PASS: secret
