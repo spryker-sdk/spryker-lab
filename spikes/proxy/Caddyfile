@@ -1,0 +1,11 @@
+{
+	local_certs
+}
+
+a.spryker.local {
+	reverse_proxy echo-a:5678
+}
+
+b.spryker.local {
+	reverse_proxy echo-b:5678
+}

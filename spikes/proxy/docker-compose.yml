@@ -1,0 +1,18 @@
+# High host ports (4480/44443) — the running suite gateway holds :80/:443.
+# The spike proves Host-header routing + local CA; production Lab binds the
+# real :80/:443 when no other stack owns them.
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports: ["4480:80", "44443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+  echo-a:
+    image: hashicorp/http-echo
+    command: ["-text=UPSTREAM-A", "-listen=:5678"]
+  echo-b:
+    image: hashicorp/http-echo
+    command: ["-text=UPSTREAM-B", "-listen=:5678"]
+volumes:
+  caddy_data:
