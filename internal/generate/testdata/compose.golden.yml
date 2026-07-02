@@ -1,0 +1,48 @@
+services:
+    broker:
+        image: cloudamqp/lavinmq:2.0.0
+    database:
+        image: mariadb:11.8
+        environment:
+            MARIADB_DATABASE: eu-docker
+            MARIADB_PASSWORD: secret
+            MARIADB_ROOT_PASSWORD: secret
+            MARIADB_USER: spryker
+        healthcheck:
+            test:
+                - CMD
+                - mariadb-admin
+                - ping
+                - -h
+                - localhost
+                - -uroot
+                - -psecret
+            interval: 10s
+            timeout: 5s
+            retries: 12
+    key_value_store:
+        image: valkey/valkey:8-alpine
+        command:
+            - valkey-server
+            - --save
+            - "1"
+            - "1"
+            - --dir
+            - /data
+    mail:
+        image: axllent/mailpit:latest
+    search:
+        image: opensearchproject/opensearch:1.3.20
+        environment:
+            DISABLE_SECURITY_PLUGIN: "true"
+            OPENSEARCH_JAVA_OPTS: -Xms256m -Xmx256m
+            discovery.type: single-node
+    session:
+        image: valkey/valkey:8-alpine
+        command:
+            - valkey-server
+            - --save
+            - "1"
+            - "1"
+            - --dir
+            - /data
