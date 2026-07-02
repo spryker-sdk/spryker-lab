@@ -1,0 +1,5 @@
+{
+	local_certs
+}
+
+# Per-endpoint routes are generated in Phase 1c (hostname -> app container).
