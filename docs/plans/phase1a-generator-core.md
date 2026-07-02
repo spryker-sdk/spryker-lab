@@ -12,6 +12,39 @@
 **Phase-0 decisions:** `docs/phase0-decision.md`
 **Real input file (read-only reference):** `~/www/suite/deploy.dev.yml` (override with `SUITE_DIR`)
 
+## Post-review amendments (2026-07-02) — binding on downstream slices
+
+This plan is **already executed** (Tasks 1–7 committed). The review found no
+defect requiring rework of the 1a code itself, but it fixed deltas that the
+consuming slices (1c/1d/1e) must implement — recorded here so nobody treats the
+1a output as the finished contract:
+
+1. **`composeService` must be extended, not replaced, by 1c** — it currently has
+   no `volumes`/`ports`/`networks`/`depends_on` fields; 1c adds them (the seeded
+   data dirs, the `:ro` code mount, `lab-shared`, and `service_healthy` gating
+   all need somewhere to live).
+2. **Healthchecks for `broker` and `search`** (only `database` has one today) —
+   added by 1c; `search` especially (slow cold start) or `depends_on:
+   service_healthy` is meaningless.
+3. **Missing env keys** the 1c reconciliation must add on top of `app.env`:
+   broker **AMQP** creds (`LAB_BROKER_USERNAME/PASSWORD` — today only the API
+   creds are emitted), session/KV/search **namespaces** (parsed into the model
+   but never emitted), search protocol + index prefix, and mail sender vars.
+4. **Per-endpoint KV namespaces**: the deploy file carries
+   `key_value_store.namespace` *inside endpoint blocks* (e.g. `yves_eu`), which
+   the 1a `RegionServices` model cannot represent. 1c's `Endpoints()` model owns
+   this — do not try to bolt it onto the region model.
+5. **Digest pinning**: 1a emits floating tags (`mariadb:11.8`, …). 1c's
+   `Generate()` resolves each image to a digest from the local daemon at
+   generate time (never hand-written) and emits `image: <ref>@sha256:…`; the 1d
+   manifest format-lock depends on this.
+6. **`APPLICATION_ENV=docker.dev` in `app.env`** was emitted despite the
+   "only `LAB_*` keys" boundary — harmless, but 1c's `spryker.env` is the
+   authoritative place for it; treat the `app.env` copy as reference-only.
+7. **Service naming**: the deploy file's `mail_catcher` is service/host `mail`
+   in lab — 1c's env reconciliation must map any Spryker config keyed to the
+   deploy name accordingly.
+
 ## Global Constraints
 
 - Open-source components only.

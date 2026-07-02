@@ -16,6 +16,76 @@
 **Real input file (read-only reference):** `~/www/suite/deploy.dev.yml` (override with `SUITE_DIR`)
 **Authoritative env contract (read-only reference):** `~/www/suite/config/Shared/config_default.php` and `config_default-docker.dev.php`
 
+## Post-review amendments (2026-07-02) — binding; override conflicting text below
+
+1. **App-service healthcheck (fixes a boot-wedge):** `AppServices` MUST set an
+   explicit `Healthcheck` on every app service, probing the 1b `/lab-health`
+   endpoint on `:80` (e.g. `CMD curl -fsS http://localhost:80/lab-health`).
+   Nothing may inherit the image's baked `:2019` check — it reaps containers in
+   ~6 s and `lab up --wait` blocks on healthchecks, so the Task-8 smoke would
+   wedge at boot before its first curl. Extend the 1a `composeService` struct
+   as needed (it also gains `volumes`/`ports`/`networks`/`depends_on` in this
+   slice — see 1a amendments).
+2. **Proxy↔app network — decided, not smoke-discovered:** the worktree compose
+   declares an **external network `lab-shared`** in addition to `default`; every
+   app service joins both. `lab up` creates `lab-shared` if absent (`docker
+   network create lab-shared`), before `compose up`. For the single-worktree
+   MVP, `ProxyRoutes` targets the plain `<slug>:80` (matching this plan's golden
+   tests); the multi-worktree **alias scheme `<project>-<slug>`** (so parallel
+   worktrees never collide on service names) is the Phase-2 hardening on top of
+   this same network. The Task-8 smoke *verifies* the wiring; it no longer
+   *discovers* it.
+3. **`SprykerEnv` must emit the full contract**, grounded in
+   `config_default.php` — beyond what Task 2 lists:
+   - broker **AMQP** creds `SPRYKER_BROKER_USERNAME/PASSWORD` (same
+     `spryker`/`secret` the broker-init provisions — see 1f) in addition to the
+     API creds, vhost namespace and `SPRYKER_BROKER_CONNECTIONS`;
+   - the **FE/BE session split** with namespaces:
+     `SPRYKER_SESSION_FE_{HOST,PORT,PROTOCOL,NAMESPACE}` and
+     `SPRYKER_SESSION_BE_{…}` (namespaces per-endpoint from `Endpoints()`);
+   - **inter-app hosts** so Yves→Zed RPC and Glue work:
+     `SPRYKER_ZED_HOST/PORT`, `SPRYKER_YVES_HOST_EU`,
+     `SPRYKER_GLUE_STOREFRONT_HOST/PORT`, `SPRYKER_GLUE_BACKEND_HOST/PORT`,
+     `SPRYKER_BE_HOST/PORT` — pointing at the per-endpoint app services'
+     compose-internal names;
+   - **app secrets** (`SPRYKER_ZED_REQUEST_TOKEN`,
+     `SPRYKER_CUSTOMER_REMEMBER_ME_SECRET`, `SPRYKER_URI_SIGNER_SECRET_KEY`,
+     `SPRYKER_CONFIGURATION_ENCRYPTION_KEY` + init vector): generated once per
+     worktree into `spryker.env` (random dev values, stable across `up`s);
+   - **DMS/store identity**: pass through `SPRYKER_DYNAMIC_STORE_MODE` from the
+     deploy file and `SPRYKER_CURRENT_REGION=EU`; `APPLICATION_STORE` comes from
+     `deploy.DefaultStore()` — **defined in this slice** (not 1e) and used
+     identically by app services and the cli service, so web and console never
+     disagree. Whether DMS-on wants a store key (`DE`) or the region (`EU`) is a
+     **"verify against project config"** item settled once inside
+     `DefaultStore()`, never per-caller;
+   - search protocol/index prefix and mail sender vars (see 1a amendment 3).
+4. **The `cli` service defined here is canonical** (plans/README contract): suite
+   at `/app`, `working_dir: /app`, reconciled `SPRYKER_*` env (inline map or
+   `env_file: env/spryker.env` — the same content either way), networks
+   `default`. 1e adopts it verbatim; its conflicting `.:/data` + `app.env`
+   definition is void.
+5. **`AppServiceNames` is owned and populated by this slice** from
+   `AppServices()` — the full sorted `app-*` slug list. 1e reads it; there is no
+   service named `app`.
+6. **Digest pinning**: `Generate()` resolves every emitted image (sidecars +
+   `AppImage`) to `<ref>@sha256:…` from the local daemon at generate time.
+   Never hand-write a digest. The 1d manifest format-lock consumes this.
+7. **`AppImage` canonical value is `spryker-lab/app:local`** — the const lives
+   here in `internal/generate`; constraint line "the app/cli image is the
+   Phase-1b tag (`lab-frankenphp:alpine`)" is overridden (1b's amendment retags
+   its build accordingly).
+8. **Smoke tightening (Task 8):** in addition to non-`000`, assert (a) plain
+   http on a routed host answers **308** to https (the front-proxy redirect
+   contract), (b) https answers a status that proves traversal to the app —
+   **404 from the proxy itself fails** (routing broke); 200/30x/401/500 from the
+   app is acceptable pre-seed. A post-seed 200-on-Yves-home assertion belongs to
+   the 1d smoke, not here.
+9. **This slice also emits** the `worker`, `scheduler-crontab` mount points and
+   `assets` service *stubs only if trivial* — otherwise 1f adds them; do not
+   duplicate. Broker cred config-file mounting for LavinMQ stays here
+   (constraint below); broker-init (vhost/user/`queue:setup`) is 1f.
+
 ## Global Constraints
 
 - Open-source components only.
@@ -24,7 +94,7 @@
 - No Jira keys or ticket numbers in source or comments.
 - **Two separate Valkey instances** — `session` and `key_value_store` stay distinct compose services on distinct hostnames; the reconciled env points `SPRYKER_SESSION_FE_HOST`/`SPRYKER_SESSION_BE_HOST` at `session` and `SPRYKER_KEY_VALUE_STORE_HOST` at `key_value_store`. Never collapse.
 - **Broker = LavinMQ** (`cloudamqp/lavinmq:2.0.0`); **creds via config, not env** — the image ignores `LAVINMQ_DEFAULT_USER/PASSWORD` and boots `guest` (Phase-0 Spike C), so the broker service supplies `spryker`/`secret` via a mounted config file / entrypoint, NOT env vars. The reconciled *app* env still sets `SPRYKER_BROKER_*` creds because that is how the app authenticates to the broker.
-- **Pin images:** reuse 1a's pinned sidecar images; the app/cli image is the Phase-1b tag (`lab-frankenphp:alpine`, digest-pinnable later); the front-proxy is `caddy:2-alpine`. Never `:latest` for the proxy.
+- **Pin images:** reuse 1a's sidecar images; the app/cli image is the canonical `spryker-lab/app:local` (amendment 7); the front-proxy is `caddy:2-alpine`. Never `:latest` for the proxy. `Generate()` resolves every emitted image to a digest at generate time (amendment 6).
 - Generation is deterministic: identical input → byte-identical output. Endpoints are sorted by hostname; env lines use a fixed slice; map keys marshal sorted (yaml.v3 default). Never rely on Go map iteration order in output.
 - Repo-relative paths in emitted artifacts and in-repo docs; full/absolute (`~`-prefixed) paths in anything a human reads.
 - **Mount the app Caddyfile at `/etc/frankenphp/Caddyfile`** — the Phase-1b image's baked CMD loads that path; `/etc/caddy/Caddyfile` is silently ignored (Phase-0 Spike B). The **shared front-proxy** is stock `caddy:2-alpine`, which loads `/etc/caddy/Caddyfile` (Spike E).
@@ -320,7 +390,7 @@ Every mapping below is grounded in `~/www/suite/config/Shared/config_default.php
 | `SPRYKER_DYNAMIC_STORE_MODE` | `true` (from `image.environment`) | drives `$namespaceKey = SPRYKER_CURRENT_REGION` |
 | `SPRYKER_CURRENT_REGION` | the single region key (`EU`) | connection/namespace key selector |
 | `APPLICATION_ENV` | `environment` (`docker.dev`) | bootstrap |
-| `APPLICATION_STORE` | region (`EU`) — dynamic-store mode | bootstrap |
+| `APPLICATION_STORE` | `deploy.DefaultStore()` — ONE shared resolution (amendment 3); whether DMS-on wants a store key or the region is a **"verify against project config"** item, settled once here and consumed identically by 1e | bootstrap |
 
 > **Broker connections JSON:** with `SPRYKER_DYNAMIC_STORE_MODE=true`, `config_default.php` selects the default rabbit connection by `SPRYKER_CURRENT_REGION`, and iterates `SPRYKER_BROKER_CONNECTIONS` (a JSON map keyed by region). Emit `SPRYKER_BROKER_CONNECTIONS={"EU":{}}` (empty inner object → the loop fills it from the `$defaultConnection` built from the scalar `SPRYKER_BROKER_*` vars). **Verify against project config:** confirm the empty-inner-object shape produces a usable default connection by asserting the emitted env in the Task 8 smoke (`lab exec console` reaching the broker), not just by golden match — the exact required inner keys are the one shape not fully pinned from the source read.
 
@@ -345,7 +415,8 @@ func TestSprykerEnv_Golden(t *testing.T) {
 	got := SprykerEnv(c)
 	for _, want := range []string{
 		"APPLICATION_ENV=docker.dev",
-		"APPLICATION_STORE=EU",
+		"APPLICATION_STORE=" + c.DefaultStore(), // shared resolution — see amendment 3
+
 		"SPRYKER_DYNAMIC_STORE_MODE=true",
 		"SPRYKER_CURRENT_REGION=EU",
 		"SPRYKER_DB_HOST=database",
@@ -556,7 +627,7 @@ git commit -q -m "Phase 1c Task 2: reconcile LAB_* -> SPRYKER_* shared app env (
 **Interfaces:**
 - Consumes: `*deploy.Config` (incl. `Endpoints()`), `SprykerEnv`.
 - Produces:
-  - `const AppImage = "lab-frankenphp:alpine"` (the Phase-1b tag; digest-pin later).
+  - `const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 2026-07-02` (the Phase-1b tag; digest-pin later).
   - `func AppServices(c *deploy.Config) map[string]composeService` — returns the compose services to MERGE into the 1a sidecar map: **one FrankenPHP app service per endpoint** (design: one process per entry-point; the `APPLICATION` env is process-global) plus one long-lived `cli` service. Service name = a DNS-safe slug of the endpoint host (`app-yves-eu`, `app-backoffice-eu`, …). Each app service: `image: AppImage`, mounts the suite at `/app` and the generated per-app Caddyfile fragment path, sets the shared `SprykerEnv` **plus** per-endpoint `APPLICATION`, `SPRYKER_CODE_BUCKET`, and the served host; `depends_on` the sidecars; no host ports (the shared proxy reaches them on the compose network). The `cli` service overrides command to `sleep infinity`, carries the same env, mounts the suite, joins the network.
   - This task extends the `composeService` struct from 1a with the fields it needs (`Volumes`, `DependsOn`, `Networks`, `Restart`) — add them with `,omitempty` so 1a's golden is unaffected (verify 1a golden still passes).
 
@@ -659,7 +730,7 @@ import (
 
 // AppImage is the Phase-1b FrankenPHP image serving all entry-points. Pin by
 // digest once the image is published.
-const AppImage = "lab-frankenphp:alpine"
+const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 2026-07-02
 
 var slugNonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -718,8 +789,17 @@ func AppServices(c *deploy.Config) map[string]composeService {
 			},
 			Environment: env,
 			DependsOn:   sidecars,
-			Networks:    []string{"default"},
-			Restart:     "unless-stopped",
+			// default + the external lab-shared network the front-proxy routes
+			// over; the <project>-<slug> alias keeps parallel worktrees collision-free
+			// (amendment 2).
+			Networks: []string{"default", "lab-shared"},
+			// Explicit healthcheck: the image's baked :2019 check reaps the
+			// container in ~6s and `up --wait` blocks on health (amendment 1).
+			Healthcheck: &composeHealth{
+				Test:     []string{"CMD", "curl", "-fsS", "http://localhost:80/lab-health"},
+				Interval: "5s", Timeout: "3s", Retries: 12,
+			},
+			Restart: "unless-stopped",
 		}
 	}
 
@@ -926,7 +1006,7 @@ git commit -q -m "Phase 1c Task 4: per-endpoint app Caddyfiles + shared front-pr
 **Interfaces:**
 - Consumes: `Compose`, `AppServices`, `AppCaddyfile`, `ProxyRoutes`, `SprykerEnv`, `deploy.Endpoints`.
 - Produces: `Generate(c, outDir)` now writes, in addition to the 1a files:
-  - `<outDir>/compose.yml` — the sidecar map MERGED with `AppServices(c)`, plus a top-level `networks: { default: {} }` (explicit so the app services' `networks: [default]` is valid).
+  - `<outDir>/compose.yml` — the sidecar map MERGED with `AppServices(c)`, plus a top-level `networks:` block declaring `default: {}` **and `lab-shared: { external: true }`** (amendment 2 — the app services join both so the shared front-proxy can route to them).
   - `<outDir>/caddy/<app-service>.Caddyfile` — one per endpoint (mounted by the app services).
   - `<outDir>/Caddyfile` — the shared front-proxy routes (unchanged path from 1a; content is now `ProxyRoutes`).
   - `<outDir>/env/spryker.env` — the reconciled shared env (in addition to 1a's `env/app.env`, which stays as the LAB_* contract for reference).
@@ -1204,7 +1284,7 @@ volumes:
 }
 ```
 
-> **Cross-network reachability caveat (design point, resolve in Task 8):** the shared proxy is on network `lab-shared`; each worktree stack is on its own `lab-<name>_default`. For the proxy to `reverse_proxy app-yves-eu:80`, the app services must be reachable from the proxy. Two options — (a) attach each worktree stack to the external `lab-shared` network (add an external network to the generated compose), or (b) have the proxy join each worktree network. For the single-worktree MVP, the simplest proven path is: mark `lab-shared` as an **external** network in the worktree compose and attach the app services to it, so the proxy resolves `app-<slug>` by compose DNS. **Confirm in Task 8** that the proxy can curl an app service by name; if DNS does not resolve across projects, fall back to attaching the proxy to the worktree network. Add the external-network wiring to `Compose`/`ProxyCompose` once Task 8 confirms which option works — do NOT guess it green.
+> **Cross-network reachability — DECIDED (amendment 2, 2026-07-02):** the worktree compose declares `lab-shared` as an **external** network alongside `default`; every app service joins both, with a `lab-shared` alias `<project>-<slug>` so parallel worktrees never collide on service names. `ProxyRoutes` emits `reverse_proxy <project>-<slug>:80`. `lab up` runs `docker network create lab-shared` (idempotent, ignore already-exists) before `compose up`. This wiring is emitted by `Compose`/`ProxyCompose` up front; Task 8 **verifies** the proxy can curl an app service by its alias — it does not discover the design.
 
 - [ ] **Step 6: Wire `up`/`down` into `cmd/lab/main.go`** — add cases. Use an injectable execer so logic is testable:
 
@@ -1456,7 +1536,7 @@ git commit -q -m "Phase 1c Task 7: lab trust exports + installs the local CA (no
 
 ### Task 8: bounded integration smoke — `lab up` → every endpoint reachable http+https → `lab down`
 
-> **CONTROLLER-RUN, NOT DELEGATED.** This task builds/pulls images and boots ~16 containers; it can exceed a sub-agent watchdog. Run it foreground from the controller. Use `--wait` and `timeout`-guarded curls so nothing hangs unbounded. Requires the Phase-1b `lab-frankenphp:alpine` image to exist locally (`docker image inspect lab-frankenphp:alpine`); if absent, build it per the 1b plan first (also controller-run).
+> **CONTROLLER-RUN, NOT DELEGATED.** This task builds/pulls images and boots ~16 containers; it can exceed a sub-agent watchdog. Run it foreground from the controller. Use `--wait` and `timeout`-guarded curls so nothing hangs unbounded. Requires the Phase-1b `spryker-lab/app:local` image to exist locally (`docker image inspect spryker-lab/app:local`); if absent, build it per the 1b plan first (also controller-run).
 
 **Files:**
 - Create: `~/www/spryker-lab/scripts/smoke-up-routing.sh`
@@ -1470,7 +1550,7 @@ git commit -q -m "Phase 1c Task 7: lab trust exports + installs the local CA (no
 ```bash
 #!/usr/bin/env bash
 # Bounded integration smoke for lab up/down + multi-endpoint routing.
-# CONTROLLER-RUN. Requires: lab binary built, lab-frankenphp:alpine present, ~/www/suite.
+# CONTROLLER-RUN. Requires: lab binary built, spryker-lab/app:local present, ~/www/suite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -1498,13 +1578,17 @@ CA="$OUT/caddy-local-ca.crt"
 
 fail=0
 for host in $(awk '/reverse_proxy/{next} /\{$/{gsub(/ \{/,"");print $1}' "$OUT/Caddyfile"); do
-  # http (proxy 308-redirects to https; -L follows). https with the local CA.
-  hc=$(timeout 20 curl -s -o /dev/null -w '%{http_code}' -L --resolve "$host:80:127.0.0.1" "http://$host/" || echo 000)
+  # http WITHOUT -L: assert the proxy's 308-to-https contract explicitly (amendment 8).
+  hc=$(timeout 20 curl -s -o /dev/null -w '%{http_code}' --resolve "$host:80:127.0.0.1" "http://$host/" || echo 000)
   sc=$(timeout 20 curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" --resolve "$host:443:127.0.0.1" "https://$host/" || echo 000)
   echo "  $host  http=$hc  https=$sc"
-  # A reachable Spryker endpoint returns SOME HTTP status (200/302/401/500), never 000 (no route/conn refused).
-  [ "$hc" = "000" ] && { echo "    FAIL: $host unreachable over http"; fail=1; }
-  [ "$sc" = "000" ] && { echo "    FAIL: $host unreachable over https"; fail=1; }
+  # http must 308 to https; https must traverse to the app: 200/30x/401/500 acceptable
+  # pre-seed, but 000 (no route/conn refused) and 404 (the proxy itself — routing broke) fail.
+  [ "$hc" = "308" ] || { echo "    FAIL: $host http=$hc, want 308 redirect to https"; fail=1; }
+  case "$sc" in
+    000) echo "    FAIL: $host unreachable over https"; fail=1 ;;
+    404) echo "    FAIL: $host https=404 — proxy matched no route"; fail=1 ;;
+  esac
 done
 
 if [ "$fail" != "0" ]; then
@@ -1517,13 +1601,13 @@ echo "SMOKE_OK: all endpoints reachable over http+https"
 
 - [ ] **Step 2: Confirm the app image exists (controller)**
 
-Run: `docker image inspect lab-frankenphp:alpine >/dev/null 2>&1 && echo IMAGE_OK || echo "BUILD 1b IMAGE FIRST"`
+Run: `docker image inspect spryker-lab/app:local >/dev/null 2>&1 && echo IMAGE_OK || echo "BUILD 1b IMAGE FIRST"`
 If missing, build it per `docs/plans/phase1b-*.md` (controller-run, may be >600s → foreground).
 
 - [ ] **Step 3: Run the smoke (CONTROLLER, foreground, bounded)**
 
 Run: `cd ~/www/spryker-lab && chmod +x scripts/smoke-up-routing.sh && ./scripts/smoke-up-routing.sh`
-Expected: a per-host table with non-`000` http and https codes for all 9 endpoints, then `SMOKE_OK`. A 500/302/401 is ACCEPTABLE here — this slice proves *routing + reachability + TLS*, not a seeded app (seeding is 1d). `000` (connection refused / no upstream) is the only failure. On failure, inspect `docker compose -p lab-<suite> logs app-yves-eu` and the two verify-against-project-config flags (Task 3 `APPLICATION_CODE_BUCKET`, Task 4 `public/<EntryPoint>` dirs, Task 6 cross-network reachability).
+Expected: a per-host table with http=`308` and a traversing https code for all 9 endpoints, then `SMOKE_OK`. A 500/302/401 over https is ACCEPTABLE here — this slice proves *routing + reachability + TLS*, not a seeded app (a post-seed `200` on Yves home belongs to the 1d smoke). Failures: `000` anywhere, http ≠ `308`, or https `404` (the proxy matched no route — routing broke). On failure, inspect `docker compose -p lab-<suite> logs app-yves-eu` and the two verify-against-project-config flags (Task 3 `APPLICATION_CODE_BUCKET`, Task 4 `public/<EntryPoint>` dirs, Task 6 cross-network reachability).
 
 - [ ] **Step 4: Confirm `lab down` is clean**
 

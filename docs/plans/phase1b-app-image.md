@@ -20,6 +20,34 @@ The container is run with the baked healthcheck **replaced** by a real `HEALTHCH
 **Predecessor plan (format + interfaces consumed):** `docs/plans/phase1a-generator-core.md`
 **Real topology (read-only reference):** `~/www/suite/deploy.dev.yml` (`groups.EU.applications.*.application` / `.endpoints.*.entry-point` → `public/<App>/index.php`)
 
+## Post-review amendments (2026-07-02) — binding; override conflicting text below
+
+1. **Canonical image ref is `spryker-lab/app:local`** (the plans/README contract),
+   not `lab-app:alpine`. Build and tag as `spryker-lab/app:local`; wherever this
+   plan's commands say `lab-app:alpine`, substitute the canonical ref. The 1c
+   `generate.AppImage` const is the single definition; 1e must not redeclare it.
+2. **No Node/Yarn in this image — by decision, not omission.** Frontend assets
+   are built by a separate one-shot `node:24` builder service (`lab assets`,
+   plan 1f). Do not add node here "while we're at it"; lean stays lean.
+3. **opcache dev defaults are explicit.** Add to the image's PHP ini (Task 1
+   layer or a `rootfs/` ini file): `opcache.validate_timestamps=1` and
+   `opcache.revalidate_freq=0`. The code mount is bind-mounted and actively
+   edited (incl. regenerated `src/Generated`); serving stale generated code from
+   an invisible cache is a known wrong-root-cause generator on the DockerSDK
+   stack. The 1e codegen-freshness feature *depends* on this setting.
+4. **Xdebug toggle is `XDEBUG_MODE`-based.** The entrypoint maps `LAB_XDEBUG=on`
+   → `XDEBUG_MODE=debug` (+ `XDEBUG_TRIGGER` support and
+   `xdebug.client_host=<auto-detected>`), `off` → `XDEBUG_MODE=off`. Document in
+   the Task-6 interface README that CLI invocations get per-exec Xdebug via
+   `lab exec --xdebug` (1e) using the same env, independent of the web toggle.
+5. **Acceptance steps must be falsifiable.** Task 1 Steps 4–5 are amended inline
+   below: the opcache check has one authoritative fallback assertion (hard fail
+   otherwise), and the xdebug default-state check FAILS when a mode was
+   auto-enabled instead of shrugging it off to Task 2.
+6. **Task 6 interface README must state** the entry-point→`public/<Dir>` mapping
+   as *provisional pending the 1c suite grep* (plans/README open item), not as
+   fact.
+
 ## Global Constraints
 
 - Open-source components only.
@@ -110,7 +138,7 @@ for e in pdo_pgsql pgsql pdo_mysql mysqli intl gd bcmath gmp redis amqp \
 done
 echo "EXT_SET_OK"
 ```
-Expected: an `ok <ext>` line for each extension, then `EXT_SET_OK`. `php -m` lists Zend extensions (Xdebug, OPcache) too; `opcache` prints as `Zend OPcache` under a separate header, but also appears lowercased as `opcache` in the module list — if the `opcache` line reports MISSING, re-check with `docker run --rm lab-app:alpine php -r 'var_dump(extension_loaded("Zend OPcache"));'` (expected `bool(true)`) and treat that as satisfying it.
+Expected: an `ok <ext>` line for each extension, then `EXT_SET_OK`. `php -m` lists Zend extensions (Xdebug, OPcache) too; `opcache` prints as `Zend OPcache` under a separate header, but also appears lowercased as `opcache` in the module list. **Amended (falsifiable):** if the `opcache` line reports MISSING, the one authoritative fallback is `docker run --rm lab-app:alpine php -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'` — exit 0 satisfies the check, exit 1 means opcache is genuinely absent and this step **fails** (fix the Dockerfile; do not proceed).
 
 - [ ] **Step 5: Assert Xdebug and OpenTelemetry are compiled in but OFF by default**
 
@@ -119,7 +147,7 @@ Run:
 docker run --rm lab-app:alpine php -r 'echo function_exists("xdebug_info") ? "xdebug_loaded\n" : "xdebug_absent\n";'
 docker run --rm lab-app:alpine php -r 'var_dump(ini_get("xdebug.mode"));'
 ```
-Expected: `xdebug_absent` on the first (Xdebug is installed but `xdebug.mode` defaults to `off`, so the debug functions are not registered), and the second prints `string(3) "off"` or `string(0) ""`. Either proves Xdebug is present-but-disabled by default — the on/off toggle is wired in Task 2. (If `install-php-extensions` auto-enabled a mode, Task 2's entrypoint still overrides it to `off` when `LAB_XDEBUG=off`.)
+Expected: `xdebug_absent` on the first (Xdebug is installed but `xdebug.mode` defaults to `off`, so the debug functions are not registered), and the second prints `string(3) "off"` or `string(0) ""`. **Amended (falsifiable):** any other result — e.g. `xdebug_loaded`, or a non-`off` mode because `install-php-extensions` auto-enabled one — **fails this step**. Fix it in the Dockerfile layer (set `xdebug.mode=off` in the ini it ships) rather than leaning on Task 2's entrypoint override: the toggle needs a known-off baseline to be testable.
 
 - [ ] **Step 6: Commit**
 

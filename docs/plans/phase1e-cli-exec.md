@@ -13,15 +13,56 @@
 **Plan format reference:** `docs/plans/phase1a-generator-core.md`
 **Real binary set (read-only reference):** `~/www/suite/vendor/bin` (45 binaries: `console`, `glue`, `yves`, `install`, `spryker-ci`, `codecept`, `phpstan`, `phpcs`, `phpunit`, `propel`, `spryk-run`, `rector`, …)
 
-## Assumed Phase-1b / Phase-1c interfaces
+## Post-review amendments (2026-07-02) — binding; override conflicting text below
 
-This slice is built on 1b and 1c, whose plans are not yet written. Where an interface is needed, this plan makes the **minimal, named assumption** and confines it to one place so a real 1b/1c can adjust it without touching the exec logic:
+The 1c plan is now written; every "assumed interface" below is **resolved by the
+plans/README contract + the 1c plan**, and several of this plan's assumptions
+turned out wrong. Corrections:
 
-- **`internal/generate` package** (from 1a, extended by 1c) owns the compose model. This plan adds `AppService(...)`/`CliService(...)` helpers and extends the `composeService` struct with the fields the `cli` service needs (`working_dir`, `volumes`, `env_file`, `networks`, `depends_on`, `tty`). **Assumption:** 1b provides the app image reference via a constant `generate.AppImage` (default `spryker-lab/app:local`); this plan defines it if 1c hasn't, guarded so a real 1c definition wins (see Task 2 Step 3 note).
-- **Compose project + service name.** `lab up` (1c) starts the stack under a compose project derived from the worktree, invoking `docker compose -p <project> -f <outDir>/compose.yml …`. This plan reads the same `outDir` (default `.lab`, overridable via `--out`) and the same project name (default `lab`, overridable via `--project`) so `lab exec` targets the running stack. The `cli` service is named **`cli`**.
-- **Env contract.** 1a/1c emit `<outDir>/env/app.env` (the `LAB_*` service-connection contract). The `cli` service consumes it via `env_file`. Per-invocation `APPLICATION_ENV` / `APPLICATION_STORE` are injected as `docker compose exec -e` overrides, so the base env file stays store-agnostic.
-- **Default store.** The deploy default store is read from the parsed `deploy.Config`. **Assumption:** the single-region MVP has one store; this plan derives the default store name from the first `regions.<Region>.stores` key if present, else falls back to the region code (`EU`). This is isolated in `deploy.DefaultStore()` (Task 1) so a real multi-store 1c can refine it.
-- **Reload/cache-clear hook.** Codegen-freshness (Task 6) issues an app reload + targeted cache clear. **Assumption:** 1c exposes the app service name(s) as `generate.AppServiceNames` (default `["app"]`); this plan reloads via `docker compose kill -s SIGUSR1 <app>` (FrankenPHP/Caddy graceful reload) and clears cache via `console cache:empty-all` / targeted store/router cache clears inside the `cli` service. If 1b/1c model per-endpoint app services differently, only `generate.AppServiceNames` changes.
+1. **The `cli` service definition is 1c's, adopted verbatim** (this plan's Task 2
+   emitted a broken one): suite mounted at **`/app`** (`${SUITE_DIR:-../suite}:/app`),
+   `working_dir: /app`, env = the reconciled **`SPRYKER_*`** contract (1c's
+   inline `SprykerEnv` map / `env_file: env/spryker.env`). This plan's
+   `.:/data` mount (the `.lab` output dir — `vendor/bin/*` does not exist there)
+   and `env_file: env/app.env` (the `LAB_*` reference file — `console` cannot
+   connect to anything with it) are **void**. `Plan()`'s `--workdir` is `/app`.
+2. **`generate.AppImage` is defined ONCE, in 1c** (`spryker-lab/app:local`).
+   Task 2's guarded re-declaration is dropped — do not redeclare the const
+   (two declarations in one package is a compile error).
+3. **`generate.AppServiceNames` is populated by 1c** with the full sorted
+   per-endpooint slug list (`app-yves-eu` … `app-backend-api-eu`). There is **no
+   service named `app`**; the `["app"]` default is void. `FreshnessPlans` fans
+   out the SIGUSR1 reload over every entry.
+4. **Store identity is shared with 1c:** `deploy.DefaultStore()` is defined in
+   1c (single definition; whether DMS-on wants a store key or the region is
+   settled *inside* it, verified against project config). This plan consumes it;
+   app services and cli invocations therefore always agree on
+   `APPLICATION_STORE`.
+5. **TTY detection is real for `lab cli`:** interactive kinds probe
+   `os.Stdin`/`os.Stdout` with an isatty check (stdlib `os.ModeCharDevice` on
+   `Stat()` — no new dep) and fall back to `-T` when not a terminal, so
+   `lab cli` in CI/subagent contexts degrades to non-interactive instead of
+   dying with "the input device is not a TTY". The static kind-based rule
+   remains the default for non-interactive kinds.
+6. **Freshness verification is REQUIRED, not optional:** Task 8's codegen-
+   freshness step (Step 6) is a mandatory gate — regenerate a transfer, then
+   assert the running app serves the regenerated code (or at minimum that the
+   reload signal reached every `AppServiceNames` service and
+   `cache:empty-all` ran). Note the mechanism truth: the reliable stale-code
+   fix is 1b's `opcache.validate_timestamps=1` (see 1b amendments) — the
+   SIGUSR1 reload + cache clear are belt-and-braces on top, and the Glue
+   warmup (`GLUE_APPLICATION=…`) remains for `api:generate`.
+7. **Per-exec Xdebug:** `lab exec --xdebug -- <cmd>` injects
+   `XDEBUG_MODE=debug`, `XDEBUG_TRIGGER=1` and the auto-detected client host
+   as `-e` overrides — CLI debugging is the more common dev need and must not
+   require restarting the web services.
+8. **The `var _ = strings.TrimSpace` compile-crutch (Task 6) is dropped** —
+   write the import list correctly instead.
+9. **Task 8 gains one real functional check when a seeded stack is available**
+   (1d built): `lab testing -- codecept run -g <one tiny group>` (or a
+   `spryker-ci --current`-style minimal run) — binary `--version` probes alone
+   prove reachability, not usability. Skip-with-loud-note only if no golden set
+   exists on the machine.
 
 ---
 
@@ -294,9 +335,9 @@ git commit -q -m "Phase 1e Task 1: deploy.DefaultStore + exec.Options/Resolve"
 - Test: `~/www/spryker-lab/internal/generate/cli_service_test.go`
 - Update (via `-update`): `~/www/spryker-lab/internal/generate/testdata/compose.golden.yml`
 
-**Interfaces:**
-- Consumes: `*deploy.Config`, `Compose` (from 1a).
-- Produces: the generated `compose.yml` now includes a `cli` service using `AppImage`, command `["sleep","infinity"]`, `working_dir: /data`, `env_file: [env/app.env]`, on both networks, `depends_on` the datastores, mounting the code at `/data`. `composeService` gains `WorkingDir`, `Volumes`, `EnvFile`, `Networks`, `DependsOn` fields (all `omitempty`) so 1a's sidecars are byte-unchanged except the new service.
+**Interfaces (amended — canonical cli definition is 1c's):**
+- Consumes: `*deploy.Config`, `Compose` (from 1a, extended by 1c).
+- Produces: the generated `compose.yml` includes the **canonical** `cli` service (1c `AppServices()` already emits it — if so this task reduces to *asserting* it): `AppImage`, command `["sleep","infinity"]`, suite mounted `${SUITE_DIR:-../suite}:/app`, `working_dir: /app`, the reconciled `SPRYKER_*` env (inline `SprykerEnv` map or `env_file: [env/spryker.env]` — NEVER `app.env`), `depends_on` the datastores. `composeService` field extensions (`WorkingDir`, `Volumes`, `EnvFile`, `Networks`, `DependsOn`, all `omitempty`) land in whichever of 1c/1e executes first.
 
 - [ ] **Step 1: Write the failing test** — `~/www/spryker-lab/internal/generate/cli_service_test.go`
 
@@ -342,12 +383,11 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	if len(cli.Command) != 2 || cli.Command[0] != "sleep" || cli.Command[1] != "infinity" {
 		t.Errorf("cli.Command = %v, want [sleep infinity]", cli.Command)
 	}
-	if cli.WorkingDir != "/data" {
-		t.Errorf("cli.WorkingDir = %q, want /data", cli.WorkingDir)
+	if cli.WorkingDir != "/app" {
+		t.Errorf("cli.WorkingDir = %q, want /app (the suite mount — amendment 1)", cli.WorkingDir)
 	}
-	if len(cli.EnvFile) == 0 || cli.EnvFile[0] != "env/app.env" {
-		t.Errorf("cli.EnvFile = %v, want [env/app.env]", cli.EnvFile)
-	}
+	// Env must be the reconciled SPRYKER_* contract (inline map from SprykerEnv or
+	// env/spryker.env) — never app.env, whose LAB_* keys Spryker does not read.
 }
 ```
 
@@ -368,29 +408,28 @@ Add the new struct fields to `composeService` (keep the 1a fields; add these aft
 	DependsOn  []string          `yaml:"depends_on,omitempty"`
 ```
 
-Add the app image constant. **Guard note:** if Phase 1b/1c already declares `generate.AppImage`, delete this block and reuse theirs (a duplicate const is a compile error that surfaces immediately — that is the intended signal to reconcile). Put it near the 1a image constants:
+**Do NOT declare `AppImage` here** — 1c owns the single `const AppImage =
+"spryker-lab/app:local"` declaration (amendment 2; a duplicate const in the same
+package is a compile error).
 
-```go
-// AppImage is the FrankenPHP app image built in Phase 1b. The cli service reuses
-// it verbatim, only overriding the command to stay alive. Phase 1b/1c may already
-// define this; if so, remove this declaration and use theirs.
-const AppImage = "spryker-lab/app:local"
-```
-
-In `Compose`, after the six sidecar services are added to `cf.Services`, insert the `cli` service. The code mount uses the build-context project root (`.`) mapped to the in-container workdir `/data`; `depends_on` names the datastores so the shell only comes up once they exist (health is not gated here — the cli sleeps regardless):
+In `Compose`, if 1c's `AppServices()` merge does not already provide `cli`,
+insert the **canonical** service (amendment 1): the suite mounted at `/app`,
+`working_dir /app`, the reconciled `SPRYKER_*` env — never the project root at
+`/data`, never `app.env`:
 
 ```go
 	cf.Services["cli"] = composeService{
-		Image:      AppImage,
-		Command:    []string{"sleep", "infinity"},
-		WorkingDir: "/data",
-		Volumes:    []string{".:/data"},
-		EnvFile:    []string{"env/app.env"},
-		DependsOn:  []string{"database", "session", "key_value_store", "broker", "search", "mail"},
+		Image:       AppImage,
+		Command:     []string{"sleep", "infinity"},
+		WorkingDir:  "/app",
+		Volumes:     []string{"${SUITE_DIR:-../suite}:/app"},
+		Environment: sharedEnvMap(c), // 1c's reconciled SPRYKER_* map
+		DependsOn:   []string{"database", "session", "key_value_store", "broker", "search", "mail"},
 	}
 ```
 
-*(Networks are added when 1c introduces the two named networks; until then the compose default network is used, and the `Networks` field stays empty. The struct field exists now so 1c is a one-line change.)*
+*(Networks: `default` per 1c; the cli does not need `lab-shared` — only the
+front-proxy routes over it.)*
 
 - [ ] **Step 4: Run the cli-service test to confirm it passes**
 
@@ -400,7 +439,7 @@ Expected: PASS.
 - [ ] **Step 5: Refresh the 1a compose golden (it now legitimately gains the cli service)**
 
 Run: `cd ~/www/spryker-lab && go test ./internal/generate/ -run TestCompose_Golden -update`
-Then inspect `~/www/spryker-lab/internal/generate/testdata/compose.golden.yml`: confirm the six sidecars are unchanged and a **seventh** `cli` service appears (alphabetized by yaml.v3 between `broker` and `database`), using `spryker-lab/app:local`, `command: [sleep, infinity]`, `working_dir: /data`, `env_file: [env/app.env]`, `depends_on` the six datastores.
+Then inspect `~/www/spryker-lab/internal/generate/testdata/compose.golden.yml`: confirm the six sidecars are unchanged and the `cli` service appears (alphabetized by yaml.v3 between `broker` and `database`), using `spryker-lab/app:local`, `command: [sleep, infinity]`, `working_dir: /app`, the suite volume at `/app`, the `SPRYKER_*` environment, `depends_on` the six datastores.
 
 - [ ] **Step 6: Run the whole generate suite to confirm green**
 
@@ -426,7 +465,7 @@ git commit -q -m "Phase 1e Task 2: cli compose service (app image, sleep infinit
 **Interfaces:**
 - Consumes: resolved `Options`.
 - Produces: `type ExecPlan struct { Argv []string }` and `func Plan(o Options) ExecPlan`. `Argv` is the complete `docker compose` invocation:
-  `docker compose -p <project> -f <outDir>/compose.yml exec [-T | (no -T)] -e APPLICATION_ENV=<env> -e APPLICATION_STORE=<store> --workdir /data cli <bin> <args…>`.
+  `docker compose -p <project> -f <outDir>/compose.yml exec [-T | (no -T)] -e APPLICATION_ENV=<env> -e APPLICATION_STORE=<store> --workdir /app cli <bin> <args…>`.
   `-T` (disable pseudo-TTY) is present when **not** interactive; absent (TTY allocated) when interactive. Fixed argv order for deterministic assertions.
 
 - [ ] **Step 1: Write the failing test** — `~/www/spryker-lab/internal/exec/plan_test.go`
@@ -450,7 +489,7 @@ func TestPlan_NonInteractive_HasDashTAndStoreEnv(t *testing.T) {
 		"-T",
 		"-e", "APPLICATION_ENV=docker.dev",
 		"-e", "APPLICATION_STORE=DE",
-		"--workdir", "/data",
+		"--workdir", "/app", // suite mount (amendment 1)
 		"cli",
 		"console", "cache:empty-all",
 	}
@@ -524,12 +563,13 @@ func Plan(o Options) ExecPlan {
 	if !o.Interactive {
 		argv = append(argv, "-T")
 	}
-	// Store/env are per-invocation overrides on top of env/app.env. Spryker
+	// Store/env are per-invocation overrides on top of the cli service's
+	// reconciled SPRYKER_* environment (1c). Spryker
 	// console commands misbehave with no store set, so both are always injected.
 	argv = append(argv,
 		"-e", "APPLICATION_ENV="+o.Env,
 		"-e", "APPLICATION_STORE="+o.Store,
-		"--workdir", "/data",
+		"--workdir", "/app", // suite mount (amendment 1)
 		"cli",
 	)
 	argv = append(argv, o.Bin)
@@ -964,7 +1004,7 @@ git commit -q -m "Phase 1e Task 5: subcommand arg parsing for exec/console/cli/t
 **Interfaces:**
 - Consumes: resolved `Options` (the `Bin`+`Args` that just ran successfully), the `Runner`.
 - Produces:
-  - `generate`: `var AppServiceNames = []string{"app"}` (the serving app service(s); a `var` so 1c can reassign per-endpoint names).
+  - `generate`: consumes **1c's** `AppServiceNames` (the full per-endpoint slug list `app-yves-eu` … — amendment 3; there is no service named `app`, and this slice does not declare the var).
   - `exec`: `func RegeneratesCode(bin string, args []string) bool` — true for `console transfer:generate`, `console api:generate`, and any `spryk-run` (and `spryk-build`/`spryk-dump`). `func FreshnessPlans(o Options, appServices []string) []ExecPlan` — the follow-up invocations: a graceful app reload (`docker compose kill -s SIGUSR1 <app>` per app service, which FrankenPHP/Caddy handle as a config/worker reload) plus a targeted cache clear inside the cli service (`console cache:empty-all`, and for `api:generate` also the Glue store/router caches). The caller runs these only when `RegeneratesCode` is true and the primary command exited 0.
 
 - [ ] **Step 1: Write the failing test** — `~/www/spryker-lab/internal/exec/codegen_test.go`
@@ -1000,22 +1040,25 @@ func TestRegeneratesCode(t *testing.T) {
 
 func TestFreshnessPlans_ReloadsAppAndClearsCache(t *testing.T) {
 	o := Resolve(Options{Bin: "console", Args: []string{"transfer:generate"}}, cfgWithStore("DE"))
-	plans := FreshnessPlans(o, []string{"app"})
-	if len(plans) < 2 {
-		t.Fatalf("want at least a reload + a cache-clear plan, got %d", len(plans))
+	// Real per-endpoint services (amendment 3): the reload must fan out over ALL of them.
+	apps := []string{"app-yves-eu", "app-backoffice-eu"}
+	plans := FreshnessPlans(o, apps)
+	if len(plans) < len(apps)+1 {
+		t.Fatalf("want a reload per app service + a cache-clear plan, got %d", len(plans))
 	}
-	var sawReload, sawCacheClear bool
+	reloads := 0
+	var sawCacheClear bool
 	for _, p := range plans {
 		joined := strings.Join(p.Argv, " ")
-		if strings.Contains(joined, "kill -s SIGUSR1 app") || strings.Contains(joined, "kill --signal SIGUSR1 app") {
-			sawReload = true
+		if strings.Contains(joined, "kill -s SIGUSR1 app-") || strings.Contains(joined, "kill --signal SIGUSR1 app-") {
+			reloads++
 		}
 		if strings.Contains(joined, "cache:empty-all") {
 			sawCacheClear = true
 		}
 	}
-	if !sawReload {
-		t.Errorf("no app reload plan among %v", plans)
+	if reloads != len(apps) {
+		t.Errorf("want %d app reload plans, got %d among %v", len(apps), reloads, plans)
 	}
 	if !sawCacheClear {
 		t.Errorf("no cache-clear plan among %v", plans)
@@ -1024,7 +1067,7 @@ func TestFreshnessPlans_ReloadsAppAndClearsCache(t *testing.T) {
 
 func TestFreshnessPlans_ApiGenerateAlsoClearsGlue(t *testing.T) {
 	o := Resolve(Options{Bin: "console", Args: []string{"api:generate"}}, cfgWithStore("DE"))
-	plans := FreshnessPlans(o, []string{"app"})
+	plans := FreshnessPlans(o, []string{"app-glue-storefront-eu"})
 	var sawGlue bool
 	for _, p := range plans {
 		if strings.Contains(strings.Join(p.Argv, " "), "GLUE_APPLICATION") {
@@ -1042,16 +1085,13 @@ func TestFreshnessPlans_ApiGenerateAlsoClearsGlue(t *testing.T) {
 Run: `cd ~/www/spryker-lab && go test ./internal/exec/ -run 'TestRegeneratesCode|TestFreshnessPlans'`
 Expected: FAIL — `RegeneratesCode` / `FreshnessPlans` undefined.
 
-- [ ] **Step 3: Add `AppServiceNames`** — edit `~/www/spryker-lab/internal/generate/compose.go`
+- [ ] **Step 3: Consume 1c's `AppServiceNames`** — no declaration here (amendment 3)
 
-Add near `AppImage`:
-
-```go
-// AppServiceNames are the serving app service(s) the cli reloads after a codegen
-// command. The MVP serves all entry-points from one classic-mode app service;
-// Phase 1c may split this per endpoint and reassign this var.
-var AppServiceNames = []string{"app"}
-```
+1c owns `generate.AppServiceNames`, populated from `AppServices()` with every
+per-endpoint slug. This slice only *reads* it (Task 7 passes it into
+`FreshnessPlans`). If it is missing, build 1c Task 3 first — do not stub a
+`["app"]` default; a reload against a nonexistent service is a silent no-op
+that defeats the whole freshness feature.
 
 - [ ] **Step 4: Write `~/www/spryker-lab/internal/exec/codegen.go`**
 
@@ -1130,18 +1170,15 @@ func cliCachePlan(o Options, command []string) ExecPlan {
 	return Plan(co)
 }
 
-// (helper kept for readability of the api:generate branch)
-var _ = strings.TrimSpace
 ```
 
-*Note:* the `strings` import is retained only for the `var _ = strings.TrimSpace` guard so the file compiles if a later edit drops the last string use; if the linter objects, remove both the import and the guard line — they carry no behaviour.
+*(Amended: no `var _ = strings.TrimSpace` compile-crutch — import `strings` only
+if the final code uses it; write the import list correctly.)*
 
 - [ ] **Step 5: Run the test to confirm it passes**
 
 Run: `cd ~/www/spryker-lab && go test ./internal/exec/ -run 'TestRegeneratesCode|TestFreshnessPlans'`
 Expected: PASS.
-
-*(If `go vet`/build complains about the unused-import guard, delete the `import "strings"` line and the `var _ = strings.TrimSpace` line, then re-run — the rest is unaffected.)*
 
 - [ ] **Step 6: Commit**
 
@@ -1352,7 +1389,15 @@ cd ~/www/spryker-lab
 /tmp/lab exec --store DE -- codecept --version < /dev/null | cat
 /tmp/lab exec --store DE -- spryker-ci --help < /dev/null | cat
 ```
-Expected: Codeception prints its version; `spryker-ci` prints usage. (Full test runs need fixtures/DB seed — out of scope for this smoke; we only prove the binaries are reachable on PATH in the cli service with the env contract.)
+Expected: Codeception prints its version; `spryker-ci` prints usage.
+
+- [ ] **Step 4b: one REAL functional run when a golden set exists (amendment 9)**
+
+```bash
+cd ~/www/spryker-lab
+/tmp/lab testing -- codecept run -g <one tiny known-green group> < /dev/null | cat
+```
+Expected: the group actually runs and passes against the seeded stack (1d). Binary `--version` probes prove reachability, not usability — this is the usability gate. **Skip only if no golden set exists on this machine, and say so loudly in the smoke output.**
 
 - [ ] **Step 5: `lab cli` is interactive (manual, optional)**
 
@@ -1363,13 +1408,13 @@ cd ~/www/spryker-lab
 ```
 Expected: an interactive prompt (TTY allocated — no `-T`), `APPLICATION_STORE` set, `vendor/bin` on `PATH`. Skip if running unattended.
 
-- [ ] **Step 6: Codegen freshness end-to-end (manual, optional, needs full app)**
+- [ ] **Step 6: Codegen freshness end-to-end (REQUIRED — amendment 6)**
 
 ```bash
 cd ~/www/spryker-lab
 /tmp/lab console --store DE transfer:generate < /dev/null | cat
 ```
-Expected: after `transfer:generate` exits 0, the tool also issues the app reload (`docker compose … kill -s SIGUSR1 app`) and `console cache:empty-all` — visible as follow-on output. Confirm the app service is still serving (no stale generated code) by hitting an endpoint via Phase 1c routing. Skip if the full app image/routing (1b/1c) is not yet wired.
+Expected: after `transfer:generate` exits 0, the tool issues the app reload for **every** `AppServiceNames` service (`docker compose … kill -s SIGUSR1 app-yves-eu`, `… app-backoffice-eu`, …) and `console cache:empty-all` — visible as follow-on output. Then verify the serving stack picked up the regenerated code (hit an endpoint via 1c routing; with 1b's `opcache.validate_timestamps=1` the mtime change must be honored). This step is a mandatory gate — the freshness feature was the plan's headline claim and previously had zero acceptance coverage. It requires 1b/1c wired; if they are not, this task cannot be signed off.
 
 - [ ] **Step 7: Tear down**
 
@@ -1384,7 +1429,7 @@ Expected: stack removed.
 ## Self-Review
 
 **Spec / decision coverage (1e scope):**
-- Dedicated `cli` compose service — same Phase-1b app image, command `sleep infinity`, shares the code mount (`.:/data`), consumes `env/app.env`, `depends_on` the datastores → Task 2. ✓ (networks field present, populated by 1c.)
+- Dedicated `cli` compose service — same Phase-1b app image, command `sleep infinity`, suite mounted at `/app`, reconciled `SPRYKER_*` env, `depends_on` the datastores → Task 2 (canonical 1c definition; amendment 1). ✓
 - Core primitive `lab exec -- <cmd> [args…]` on the `cli` service with `vendor/bin` on PATH + env contract + store/env context → Tasks 3, 5, 7. ✓
 - Sugar: `lab console X` = `console` bin forced; `lab cli` = interactive shell; `lab testing X` = testing-store context → Task 5. ✓
 - Store/env context: default `APPLICATION_ENV=docker.dev`, `APPLICATION_STORE=<deploy default>`, `--store` overrides, always injected → Tasks 1, 3. ✓
@@ -1393,8 +1438,8 @@ Expected: stack removed.
 - Implementation is `docker compose exec` orchestration in the Go binary, extending `cmd/lab` `run(...)` → Task 7. ✓
 - Test strategy: pure Go unit tests assert the exact argv / TTY / store injection / `--` passthrough with no Docker; one bounded Docker smoke → Tasks 3–7 (unit) + Task 8 (**[STACK]**, controller-only). ✓
 
-**Assumptions on 1b/1c interfaces (isolated, named):** `generate.AppImage` (app image ref), `generate.AppServiceNames` (serving app service(s), a `var` for per-endpoint 1c reassignment), compose project name `lab` / outDir `.lab` (overridable), service name `cli`, `env/app.env` env-file contract, deploy default store via `deploy.DefaultStore()`. Each is confined to one place so a real 1b/1c can override without touching the exec logic. The duplicate-const guard note in Task 2 Step 3 makes a 1b/1c collision a loud compile error rather than silent drift.
+**Assumptions on 1b/1c interfaces — RESOLVED by the amendments section:** `generate.AppImage` (defined once, in 1c), `generate.AppServiceNames` (populated by 1c with the per-endpoint slugs), compose project name `lab` / outDir `.lab` (overridable), service name `cli` with the canonical 1c definition, reconciled `SPRYKER_*` env contract, deploy default store via 1c's `deploy.DefaultStore()`.
 
 **Placeholder scan:** No "TBD/TODO"; every code step has complete Go. The `var _ = strings.TrimSpace` guard in Task 6 is annotated with explicit remove-if-unused instructions, not a placeholder. The `cli`-service `Networks` field is intentionally empty until 1c (documented), not a stub.
 
-**Type/name consistency:** `Options`/`Resolve` (Task 1) consumed by `Plan` (Task 3), `ParseArgs` (Task 5), `FreshnessPlans` (Task 6), and `runExecLike` (Task 7). `ExecPlan.Argv` (Task 3) consumed by `Runner.Run` (Task 4) and produced by `FreshnessPlans` (Task 6). `Kind*` (Task 5) consumed by the dispatcher (Task 7). `deploy.DefaultStore()`/`Store`/`Stores` (Task 1) consumed by `Resolve`. `generate.AppImage`/`AppServiceNames` (Task 2/6) consumed by Task 2's compose emit and Task 7's freshness loop. Service name `cli` and mount `/data` are identical across Task 2 (compose) and Task 3 (`--workdir /data … cli`). ✓
+**Type/name consistency:** `Options`/`Resolve` (Task 1) consumed by `Plan` (Task 3), `ParseArgs` (Task 5), `FreshnessPlans` (Task 6), and `runExecLike` (Task 7). `ExecPlan.Argv` (Task 3) consumed by `Runner.Run` (Task 4) and produced by `FreshnessPlans` (Task 6). `Kind*` (Task 5) consumed by the dispatcher (Task 7). `deploy.DefaultStore()`/`Store`/`Stores` (Task 1) consumed by `Resolve`. `generate.AppImage`/`AppServiceNames` (Task 2/6) consumed by Task 2's compose emit and Task 7's freshness loop. Service name `cli` and mount `/app` are identical across Task 2 (compose) and Task 3 (`--workdir /app … cli`). ✓

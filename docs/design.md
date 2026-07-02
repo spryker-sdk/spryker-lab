@@ -33,8 +33,12 @@ development and GitHub Actions. DockerSDK stays responsible for production.
 
 - Production deployment (DockerSDK keeps this).
 - Swapping Spryker's fundamental persistence/search/queue *contracts*.
-- Feature-parity with DockerSDK. Dev extras (Jenkins scheduler, Swagger-UI,
-  Redis-Commander, Dashboard) are dropped from the default stack.
+- Feature-parity with DockerSDK. Dev *GUIs* (Swagger-UI, Redis-Commander,
+  Dashboard) are dropped from the default stack. Jenkins is dropped as a
+  *component* but its *function* is not: queue consumption and cron (OMS
+  check-condition/timeout) are replaced by a lean worker + scheduler sidecar —
+  see "Background processing" below. A stack without them boots but is not
+  usable for real Spryker work.
 
 ## Decisions (the forks that were settled)
 
@@ -73,6 +77,13 @@ is process-global while entry-points need different values, so a worktree runs
 with its own env, sharing the code mount. That per-app fan-out drives the
 container/port arithmetic in Phase 2 (≈8 app processes × N worktrees).
 
+**Open cheap spike (G):** FrankenPHP/Caddy supports a per-site `env` directive
+on `php_server`. If Spryker's bootstrap reads `APPLICATION` via `$_SERVER` (or
+can be nudged to), one FrankenPHP process could serve all entry-points and the
+per-app fan-out collapses — a big saving on the Phase-2 arithmetic. Worth ~30
+minutes to disprove before Phase 2; the design assumes the conservative
+one-process-per-app answer until then.
+
 Backing services run as minimal stock sidecars in one generated compose file:
 
 | Role | Engine (default) | Notes |
@@ -83,7 +94,14 @@ Backing services run as minimal stock sidecars in one generated compose file:
 | Broker (AMQP + mgmt API) | **LavinMQ** (to validate); RabbitMQ **with** management plugin as fallback | Spryker uses AMQP 0-9-1 **and** the mgmt HTTP API (`/api/queues`, :15672) — see below |
 | Search | OpenSearch single-node `1.3.x`, heap ~256 MB, security off, 1 shard | pin the exact patch DockerSDK uses; physical snapshots are format-locked to it |
 | Mail | Mailpit | SMTP sink + web UI + JSON API |
+| Worker + scheduler | same app image + supercronic | **Phase 1, not optional** — see "Background processing" below |
+| Assets builder | `node:24` (one-shot, `build` profile) | `lab assets` / first-boot build; Node stays **out** of the app image |
 | WebDriver | ChromeDriver | opt-in `e2e` profile only |
+
+All sidecar images are **pinned by digest by the generator** (resolved from the
+local Docker daemon at generate time — digests are never hand-written), because
+the golden-snapshot format-lock (below) depends on byte-identical engines
+everywhere.
 
 **Broker is not just AMQP.** Spryker's `spryker/rabbit-mq` module talks to the
 broker over **two** channels: AMQP 0-9-1 (via `ext-amqp`) *and* the RabbitMQ
@@ -106,6 +124,45 @@ independent OpenSearch memory capping/restart, and fights GitHub Actions'
 `services:` health-gating. The real cold-start cost is never the daemons (they
 boot in 2–3 s in parallel) — it is composer + codegen + asset build + DB seed,
 which the snapshot strategy addresses independently of container count.
+
+### Background processing (worker + scheduler) — Phase 1
+
+Dropping Jenkins does not drop the *work* Jenkins did. Two Spryker mechanisms
+are load-bearing for everyday local dev:
+
+- **Publish & Sync:** without a running `queue:worker:start`, a Backoffice edit
+  publishes events to the broker and *nothing consumes them* — storefront
+  storage/search never update. This is the difference between "boots" and
+  "usable".
+- **OMS:** `oms:check-condition` / `oms:check-timeout` are cron-driven; without
+  them orders never advance through state machines.
+
+Lab therefore runs a **`worker` sidecar** (the same app image, command
+overridden) containing:
+
+- a supervised `queue:worker:start` loop (restart on exit), and
+- **supercronic** executing a crontab derived from the suite's
+  `config/Zed/cronjobs` definitions (OMS check-condition/timeout, cleanup jobs).
+  Deriving the crontab is a generator task; jobs that only make sense on real
+  infrastructure are skipped by an allowlist.
+
+`lab jobs run [job]` triggers a single scheduler job on demand. The worker is
+part of the default profile — CI included (tests that assert on P&S need it) —
+and is specced in the Phase 1f plan.
+
+### Frontend assets — Phase 1
+
+Yves/Backoffice/MerchantPortal render broken without built `public/*/assets`;
+`deploy.dev.yml` pins `node: 24` / `npm: 10`. Node stays **out** of the
+FrankenPHP app image (lean stays lean). Instead:
+
+- a one-shot **`assets` builder service** (official `node:24` image, code mount,
+  compose `build` profile) runs the suite's frontend install + build;
+- `lab assets` invokes it explicitly; `lab up` triggers it on first boot when
+  built assets are missing;
+- locally, the APFS clonefile set that already covers `vendor`/`src/Generated`
+  is extended to `node_modules` + built assets, so a new worktree usually skips
+  the build entirely.
 
 ### Boot & seeding
 
@@ -132,6 +189,26 @@ the existing `setup-worktree` skill already uses. The golden-set refresh *is* th
 full `install + publish` path, so regeneration is a first-class, documented
 operation, not an afterthought.
 
+**Broker state is *not* in the snapshot — seeded boot re-creates it.** The
+golden set covers db/session/KV/search data dirs only; vhosts, users, queues and
+exchanges live in the broker and are normally created by the install pipeline
+that `--seed` skips. So `lab up` runs a **broker-init** step: create the vhost
+(`SPRYKER_BROKER_NAMESPACE`, e.g. `eu-docker`) and the `spryker` user via the
+management HTTP API (LavinMQ 2.0 ignores `LAVINMQ_DEFAULT_USER/PASSWORD`, so
+env-based cred setup is not available), then `console queue:setup` to declare
+queues/exchanges. Seconds of work, deterministic, and it keeps the
+drain-to-empty-then-fresh-broker snapshot model honest.
+
+**Staleness: restore is "base + delta", not "exact match".** A branch with new
+Propel migrations or changed data importers must not silently boot on the stale
+golden schema. After restore, `lab up --seed` runs `propel:migration:check` and
+*warns* on pending migrations; `lab up --seed --migrate` applies them (plus
+opt-in re-import of named importers). The manifest records the suite SHA the
+golden set was built from and it is compared against the worktree's HEAD at
+seed time. A full golden rebuild is the *refresh* path, never the only answer
+to a one-migration branch — that would pay back exactly the cost the snapshot
+amortizes.
+
 **Two hard constraints on physical snapshots:**
 
 - **Format-locked to the exact engine build.** A physical Postgres/MariaDB data
@@ -140,15 +217,26 @@ operation, not an afterthought.
   datastore images must be **pinned by digest** and identical everywhere
   (local *and* CI), and any engine bump invalidates every golden set — a real
   operational cost, called out here so it isn't a surprise.
-- **CoW mechanism differs by platform, and CI has none by default.** APFS
-  `clonefile` (`cp -c`) gives true CoW on the macOS host. But GitHub-hosted
-  `ubuntu-latest` runners are **ext4, which has no reflink** — `cp --reflink=auto`
-  there silently falls back to a *full* byte copy, so the "instant CoW restore"
-  property does not hold in CI. For the CI fast lane, prefer restoring the golden
-  set from a **baked image layer** (overlayfs gives CoW for free and the
-  pull-and-run image-reuse path is already proven) rather than assuming host
-  reflink. Never let a restore step report success without confirming CoW
-  actually happened.
+- **Restore mechanism differs by platform — and in CI it is honestly a fast
+  full copy, not CoW.** Three legs:
+  - **macOS host:** APFS `clonefile` (`cp -c`) gives true CoW — proven with a
+    measured block-sharing check, never assumed (a silent full-copy fallback
+    exits 0 too).
+  - **Linux dev hosts:** btrfs/xfs have reflink → `cp --reflink` is true CoW
+    (`cow-copy.sh` already detects and reports the verdict); **ext4 has none**
+    and gets a full copy with an explicit `NONE-full-copy` verdict, never a
+    false green.
+  - **CI (`ubuntu-latest`, ext4):** the golden set ships as a **baked image
+    layer** and is *copied out* of it into the runner's data dirs. That is a
+    **full multi-GB copy and we say so** — but it is a local, sequential copy
+    from an already-pulled layer (tens of seconds), still crushing the ~5-min
+    `build-db`, and it is **budget-gated**: the restore step records
+    `RESTORE_SECONDS` and fails if it exceeds the budget. We deliberately do
+    *not* run the datastores directly off the baked layer: overlayfs copy-up is
+    **file-granular**, so MariaDB's first write to a multi-GB `ibdata1`/`.ibd`
+    would copy the whole file up — worse and less predictable than the explicit
+    copy. (`innodb_file_per_table` or btrfs-backed runners are the future paths
+    if the copy budget is ever blown.)
 
 ### Worktree isolation & routing
 
@@ -172,23 +260,55 @@ operation, not an afterthought.
 Input is the existing **`deploy.dev.yml`** — the single source of truth. A small,
 fast generator (replacing DockerSDK's heavy Twig pipeline) emits:
 
-- the compose file,
-- the per-app env files that satisfy Spryker's env contract
-  (`SPRYKER_NGINX_CGI_HOST_*`, DB/broker/KV/search hosts, per-store session
-  namespaces, mail host, store/region config),
+- the compose file (images pinned by digest, resolved at generate time),
+- the per-app env files that satisfy Spryker's env contract,
 - the Caddy route fragment for the front-proxy.
+
+The env contract is wider than "DB/broker/search hosts" and the generator must
+emit **all** of it (grounded in `config/Shared/config_default.php`, not
+guessed):
+
+- **datastore/broker/search/mail connections** incl. broker **AMQP** creds
+  (`SPRYKER_BROKER_USERNAME/PASSWORD`) *and* mgmt-API creds, vhost namespace,
+  and the `SPRYKER_BROKER_CONNECTIONS` JSON;
+- **session split**: `SPRYKER_SESSION_FE_*` and `SPRYKER_SESSION_BE_*`
+  (host/port/protocol/**namespace**) — FE/BE are distinct, namespaces are
+  per-endpoint in the deploy file;
+- **inter-app hosts**: `SPRYKER_ZED_HOST/PORT`, `SPRYKER_YVES_HOST_*`,
+  `SPRYKER_GLUE_STOREFRONT_HOST/PORT`, `SPRYKER_GLUE_BACKEND_HOST/PORT`,
+  `SPRYKER_BE_HOST`, … — Yves→Zed RPC dies without them;
+- **store/region identity**: `APPLICATION_STORE` (a *store* key, one resolution
+  shared by app services and CLI so web and console never disagree),
+  `SPRYKER_CURRENT_REGION`, code bucket, and the DMS flag
+  (`SPRYKER_DYNAMIC_STORE_MODE` is `true` in `deploy.dev.yml` — the generator
+  must carry it, and the data model must not assume one hard-coded store);
+- **app secrets** (`SPRYKER_ZED_REQUEST_TOKEN`, remember-me / URI-signer /
+  configuration-encryption keys): generated once per worktree as dev-fixed
+  values — boot fails without them.
+
+(`SPRYKER_NGINX_CGI_HOST_*` is a DockerSDK-nginx artifact that does not exist in
+the suite's runtime config; the FrankenPHP model drops it deliberately.)
 
 No parallel config format and no drift from what Spryker's runtime expects.
 
-### HTTPS, mail, Xdebug
+### HTTPS, mail, Xdebug, opcache
 
 - **HTTPS:** Caddy local CA. A one-time `lab trust` installs the CA into the
   system trust store → browser-trusted certs for every hostname. HTTP is also
   served.
 - **Mail:** all outbound SMTP is directed to Mailpit; nothing leaves the box; the
   UI + JSON API make every message traceable.
-- **Xdebug:** compiled into the image, toggled per-run via env
-  (`lab xdebug on/off`), debug host auto-detected.
+- **Xdebug:** compiled into the image, off by default. Toggling is
+  `XDEBUG_MODE`-based and works on **both** surfaces: web requests
+  (`lab xdebug on/off` restarts the app services with `XDEBUG_MODE=debug` +
+  trigger support) and CLI (`lab exec --xdebug -- console …` injects
+  `XDEBUG_MODE`/`XDEBUG_TRIGGER`/client-host per invocation — the more common
+  dev need). Debug client host auto-detected.
+- **opcache:** enabled, but the dev image sets `opcache.validate_timestamps=1`
+  (+ `opcache.revalidate_freq=0`) explicitly. The bind-mounted, actively-edited
+  codebase and regenerated `src/Generated` must never be served stale from an
+  invisible cache — this exact staleness class has produced wrong root-cause
+  analyses on the DockerSDK stack before.
 
 ### CLI & command execution
 
@@ -227,13 +347,16 @@ independent of the web process.
 ### GitHub Actions
 
 - **Fast lane (default):** `lab up --profile ci` runs the identical compose minus
-  front-proxy / Mailpit-UI / dev-GUIs, restores the golden snapshot instead of the
-  slow `build-db` job, then runs tests via the CLI container. Hostnames resolve
-  through the compose network. **Restore mechanism differs from local:** GH
-  `ubuntu-latest` is ext4 (no reflink), so a host `cp --reflink` restore is a full
-  copy, not CoW — the CI fast lane restores from a **baked golden image layer**
-  (overlayfs CoW, proven pull-and-run reuse path), while the macOS host uses APFS
-  `clonefile`. Same golden data, platform-appropriate restore.
+  front-proxy / Mailpit-UI / dev-GUIs (the **worker stays in** — P&S-dependent
+  tests need it), restores the golden snapshot instead of the slow `build-db`
+  job, then runs tests via the CLI container. Hostnames resolve through the
+  compose network. **Restore mechanism differs from local:** GH `ubuntu-latest`
+  is ext4 (no reflink), so the CI fast lane copies the golden set out of a
+  **baked golden image layer** — an honest, budget-gated full copy from a local
+  layer (see the restore-mechanism constraint above), while the macOS host uses
+  APFS `clonefile`. Same golden data, platform-appropriate restore, and CI runs
+  the same **format-lock verification** (manifest digest check) before seeding
+  as the host path does.
 - **Matrix:** base image `alpine`/`debian`, DB `postgres`/`mariadb`,
   `DMS on`/`off`, PHP version. Golden snapshots are produced per DB×DMS variant.
 - **DockerSDK safety lane:** at least one CI lane still runs the *real* DockerSDK
@@ -267,22 +390,32 @@ independent of the web process.
 5. **FrankenPHP** worker-mode safety against Spryker global state (classic mode is
    the safe MVP default).
 6. **OpenSearch** heap floor that still indexes the full catalog (Phase 0 exercises
-   256 MB on toy data only); `vm.max_map_count=262144` required on Linux/CI.
-7. **Golden-snapshot** refresh cadence and storage/versioning (baked GHCR image
-   vs artifact), and a real-data (full `install + publish`, multi-GB) snapshot
-   round-trip — Phase 0 proves the mechanism on toy data; the real-data size /
-   build-time / OpenSearch cold-recovery behaviour is the top Phase-1 risk.
+   256 MB on toy data only — the real golden-set pipeline must set heap explicitly
+   and measure); `vm.max_map_count=262144` required on Linux/CI.
+7. **Golden-snapshot** refresh cadence, retention/GC of multi-GB sets under
+   `~/.lab/golden` (`lab snapshot prune`), and a real-data (full
+   `install + publish`, multi-GB) snapshot round-trip — Phase 0 proves the
+   mechanism on toy data; the real-data size / build-time / OpenSearch
+   cold-recovery behaviour is the top Phase-1 risk.
+8. **Spike G** — per-site `env` on `php_server` to collapse the per-app process
+   fan-out (see Topology); resolve before Phase 2.
+9. **Scheduler crontab derivation** — how much of `config/Zed/cronjobs` maps
+   cleanly onto supercronic; the allowlist of jobs that make sense locally.
 
 ## Phasing
 
 - **Phase 1 (MVP):** single-region EU, all entry-points, **MariaDB** (the
   `deploy.dev.yml` default), FrankenPHP classic mode, one worktree, golden
-  snapshot, http+https, Mailpit, Xdebug, and the `cli` service with `lab exec` /
-  `lab console` / `lab cli` / `lab testing`.
-- **Phase 2:** thin front-proxy + multi-worktree isolation + self-registration.
+  snapshot, http+https, Mailpit, Xdebug, the `cli` service with `lab exec` /
+  `lab console` / `lab cli` / `lab testing`, **and** the pieces that make the
+  stack usable rather than merely booted: **worker + scheduler**, **broker-init**,
+  and the **assets builder** (plan slice 1f). These were originally deferred;
+  the review concluded a dev hits all three in week one.
+- **Phase 2:** thin front-proxy at scale + multi-worktree isolation +
+  self-registration (Spike G decides the per-app process arithmetic first).
 - **Phase 3:** CI fast lane + matrix + DockerSDK guard lane.
-- **Phase 4 (opt-in):** worker mode, LavinMQ, e2e/ChromeDriver profile, dev GUIs
-  behind compose profiles.
+- **Phase 4 (opt-in):** FrankenPHP worker mode, LavinMQ-under-real-traffic
+  validation, e2e/ChromeDriver profile, dev GUIs behind compose profiles.
 
 ## Reference — what DockerSDK provides today (baseline being replaced for local)
 

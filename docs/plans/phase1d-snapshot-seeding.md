@@ -6,14 +6,87 @@
 
 **Goal:** Build `lab snapshot build` — run a REAL Spryker `install` + `publish` against a freshly-`lab up`'d stack, quiesce the datastores, and snapshot the physical data dirs (MariaDB + both Valkey + OpenSearch) into a versioned "golden set"; and `lab up --seed`, which copy-on-write clones the golden set so a fresh environment boots already-seeded in seconds. This confronts the toy-data snapshot from Spike D at REAL multi-GB scale.
 
-**Architecture:** Phase 1d adds a `snapshot` subcommand group and a `--seed` flag to the existing `lab` binary from Phase 1a/1c. Two new Go packages: `internal/snapshot` (pure logic — manifest model, golden-set path layout, CoW verdict parsing, image-digest pinning checks) and `internal/cow` (a thin, testable wrapper around the PROVEN `spikes/snapshot/cow-copy.sh` mechanism: APFS `cp -c` on macOS, real-reflink probe on Linux, and a hard `NONE-full-copy` verdict that the CI lane must NOT accept as a fast clone). The heavy orchestration (`lab up` → `lab exec install/publish` → quiesce → physical copy) lives in shell helper scripts under `scripts/snapshot/` that the Go `snapshot` command shells out to, so the long Docker work is a scripted, foreground, restartable pipeline — not buried in Go. The golden set is a versioned directory tree (`db/`, `session/`, `key_value_store/`, `os/`) plus a `manifest.json` capturing the pinned image digests, engine versions, source git SHA, byte size, and build timings. Distribution is either the local golden dir (host CoW clone) or a baked OCI image layer pushed to GHCR (CI restore via overlayfs CoW — because ext4 on `ubuntu-latest` has no reflink).
+**Architecture:** Phase 1d adds a `snapshot` subcommand group and a `--seed` flag to the existing `lab` binary from Phase 1a/1c. Two new Go packages: `internal/snapshot` (pure logic — manifest model, golden-set path layout, CoW verdict parsing, image-digest pinning checks) and `internal/cow` (a thin, testable wrapper around the PROVEN `spikes/snapshot/cow-copy.sh` mechanism: APFS `cp -c` on macOS, real-reflink probe on Linux, and a hard `NONE-full-copy` verdict that the CI lane must NOT accept as a fast clone). The heavy orchestration (`lab up` → `lab exec install/publish` → quiesce → physical copy) lives in shell helper scripts under `scripts/snapshot/` that the Go `snapshot` command shells out to, so the long Docker work is a scripted, foreground, restartable pipeline — not buried in Go. The golden set is a versioned directory tree (`db/`, `session/`, `key_value_store/`, `os/`) plus a `manifest.json` capturing the pinned image digests, engine versions, source git SHA, byte size, and build timings. Distribution is either the local golden dir (host CoW clone) or a baked OCI image layer pushed to GHCR (CI restore = an honest, budget-gated full copy out of the local layer — ext4 on `ubuntu-latest` has no reflink; see amendment 1).
 
 **Tech Stack:** Go 1.22+, `gopkg.in/yaml.v3` (already a dep from 1a). Bash helper scripts for the Docker-heavy pipeline. Docker/Compose + the Phase-1c `lab up` stack. `jq` for reading OpenSearch health/counts in shell asserts. No new Go third-party modules.
 
 **Design spec:** `docs/design.md` (Boot & seeding; the two hard constraints on physical snapshots)
 **Phase-0 decisions:** `docs/phase0-decision.md` (Snapshot restore mechanism; carried risk #1)
 **Proven mechanism (read-only reference):** `spikes/snapshot/cow-copy.sh`, `spikes/snapshot/verify.sh`, `spikes/snapshot/docker-compose.seed.yml`, `spikes/snapshot/docker-compose.clone.yml`
-**Builds on:** Phase 1a (`lab generate` → `.lab/compose.yml`, `.lab/env/app.env`), Phase 1b (app/cli image), Phase 1c (`lab up` / `lab down` bring the full stack; `lab exec -- <cmd>` runs any `vendor/bin` binary in the `cli` service). **Assume these exist.** Where this plan needs a Phase-1c contract that may not be finalized, it is called out and defended behind a probe, never assumed silently.
+**Builds on:** Phase 1a (`lab generate` → `.lab/compose.yml`, `.lab/env/app.env`), Phase 1b (app/cli image), Phase 1c (`lab up` / `lab down` bring the full stack; `lab exec -- <cmd>` runs any `vendor/bin` binary in the `cli` service), **Phase 1f (broker-init + worker — the golden build drains queues through it, and seeded boot re-creates broker topology with it)**. **Assume these exist.** Where this plan needs a Phase-1c contract that may not be finalized, it is called out and defended behind a probe, never assumed silently.
+
+## Post-review amendments (2026-07-02) — binding; override conflicting text below
+
+1. **CI restore is an honest, budget-gated FULL COPY — stop calling it CoW.**
+   Everywhere this plan says the baked-layer restore is "overlayfs CoW" it is
+   wrong about its own implementation: `ci-restore.sh` does `docker create` +
+   `docker cp` — a full recursive copy onto ext4. That is *fine* (a local,
+   sequential copy from an already-pulled layer is tens of seconds and still
+   crushes the ~5-min `build-db`) but it must be *said* and *gated*:
+   `ci-restore.sh` measures and writes `RESTORE_SECONDS`, and the CI workflow
+   **fails if it exceeds `LAB_RESTORE_BUDGET_SECONDS` (default 120)**. We
+   deliberately do NOT run datastores directly off the baked layer: overlayfs
+   copy-up is file-granular, so MariaDB's first write to a multi-GB
+   `ibdata1`/`.ibd` would copy the whole file up. (`innodb_file_per_table` or
+   btrfs runners are future options if the budget is ever blown.)
+2. **CI must run the format-lock guard.** The Task-9 workflow calls the same
+   digest verification as the host path (`lab snapshot verify` /
+   `VerifyGoldenForStack`) against the manifest restored from the layer,
+   **before** booting the stack. Today it never does — the guard the plan touts
+   is host-only.
+3. **Staleness is a feature, not a rebuild excuse (new Task 8b):** after
+   restore, `lab up --seed` runs `propel:migration:check` and **warns** on
+   pending migrations (with the manifest `SuiteSHA` vs worktree `HEAD` diff
+   summary); `lab up --seed --migrate` applies `propel:migrate` (+ opt-in named
+   importers). A full golden rebuild is the *refresh* path (lifecycle doc),
+   never the only answer to a one-migration branch.
+4. **Broker topology on seeded boot:** the golden set intentionally excludes the
+   broker; `lab up --seed` therefore runs the 1f **broker-init** (vhost + user
+   via mgmt API, `console queue:setup`) after the sidecars are healthy. The
+   drain-to-empty-then-fresh-broker model only works if this step exists.
+5. **The golden build hard-fails on an incomplete drain.** Task 5's
+   `queue:worker:start --stop-when-empty` / `sync:data` steps lose their
+   `|| echo WARN` — a failed drain aborts the build — and completeness is
+   asserted directly: the broker mgmt API reports **0 messages across all
+   queues** (`/api/queues`, `messages == 0`) before quiesce, and the OpenSearch
+   assertion counts the **page index** specifically, not the global `_count`.
+6. **Valkey stores are asserted, not hoped:** after quiesce, `build-golden.sh`
+   asserts `key_value_store/` contains a non-empty RDB (post-`sync:data` it
+   must have keys; `session/` may legitimately be empty but its RDB file must
+   exist — the 1a compose already runs `--save 1 1`). The host build path also
+   hard-fails a non-`IsTrueCoW` verdict, same as `seed-restore.sh`.
+7. **Fix the install invocation:** `vendor/bin/install -r` takes a **recipe
+   name** — `RECIPE` (default `docker`, from the deploy file's pipeline), a
+   separate variable from `APPLICATION_ENV=docker.dev`. `install -r
+   "$APPLICATION_ENV"` is wrong. Task 6's CLI wiring passes `RECIPE` through.
+8. **Fix the SKU-readiness probe:** query the DB via
+   `docker compose -p <project> exec -T database mariadb -u<user> -p<pass>
+   <db> -e "SELECT …"` — never by wrapping a `mysql` client call inside
+   `vendor/bin/console`. Drop the `|| true` fallbacks; a failed probe fails the
+   build.
+9. **Reinstate the post-restore perf probe** (Spike D's 200 insert+select
+   round-trips) in Task 7, run against the *seeded* stack, so the macOS
+   bind-mount/virtiofs runtime penalty is measured — boot-to-green alone does
+   not expose it. Task 7 also records an executable bound:
+   `SEEDED_BOOT_TO_GREEN_SECONDS <= LAB_SEED_BOOT_BUDGET_SECONDS` (default 60)
+   — the headline "seconds, not minutes" claim becomes an assert, not prose.
+10. **OpenSearch heap is explicit in the real pipeline:** the golden build and
+    seeded boot set `OPENSEARCH_JAVA_OPTS` deliberately (start at `-Xms512m
+    -Xmx512m`, adjust from Task 7 evidence) — the Phase-0 "heap floor" carried
+    risk is resolved by measurement here, not silently dropped.
+11. **`newestGolden` is engine-aware:** selection filters candidates to the
+    running stack's engine (manifest field) before taking the lexical max, so a
+    `postgres` set is never auto-picked for a MariaDB stack (digest verify stays
+    as the backstop, but selection must not depend on it for correctness).
+12. **`Metrics.RestoreSeconds` gets written** (by `seed-restore.sh`/
+    `ci-restore.sh`), and `bake-golden-image.sh`'s dead `cp manifest.json
+    "$build"` line is removed (the `COPY` resolves against `$GOLDEN_DIR`).
+13. **Retention:** `lab snapshot prune --keep <n>` (default 2) removes older
+    golden sets under the root; the lifecycle doc documents it. Multi-GB sets
+    with date names accumulate fast.
+14. **Task ordering:** the seeded-boot measurement inside Task 7 depends on
+    Task 8's `up --seed` — execute 8 before 7's Step 4 (the plan text's
+    ordering note stands; this makes it binding).
 
 ## Global Constraints
 
@@ -22,7 +95,7 @@
 - **Two separate Valkey instances** — `session` and `key_value_store` are distinct compose services with distinct data dirs. The golden set snapshots BOTH separately (`session/` and `key_value_store/`). Never collapse to one.
 - **Pin datastore images by digest.** Physical data dirs are format-locked to the exact engine build (MariaDB major + glibc/musl collation; OpenSearch → its Lucene version). The `manifest.json` records the resolved `image@sha256:…` for every datastore, and restore refuses to boot a golden set whose recorded digest differs from the running compose image. Same pinned digest on macOS and CI.
 - **Snapshot = the OUTPUT of a REAL `install + publish`.** NEVER a logical SQL dump. Spryker's importer/publisher is unenumerable (CC-39495 build-db-reuse decision) and a restore predating `publish:trigger-events` gives a partial OpenSearch index. We snapshot the whole physical data dirs AFTER a real publish, quiesced/consistent.
-- **CI fast lane uses a baked image-layer restore, NOT host reflink.** `ubuntu-latest` is ext4 → `cp --reflink=always` fails → `cow-copy.sh` prints `COW=NONE-full-copy`. The plan must NEVER let a CI restore false-green on a silent full copy: the CI path restores from a baked OCI layer (overlayfs CoW) and asserts data+index after boot; the host path uses APFS `clonefile` and asserts the CoW block-sharing proof.
+- **CI fast lane uses a baked image-layer restore, NOT host reflink.** `ubuntu-latest` is ext4 → `cp --reflink=always` fails → `cow-copy.sh` prints `COW=NONE-full-copy`. The CI path copies the golden set out of a baked OCI layer — an **explicit, timed full copy gated by `LAB_RESTORE_BUDGET_SECONDS`** (amendment 1; never described as CoW), format-lock-verified before boot, with data+index asserted after boot. The host path uses APFS `clonefile` and asserts the CoW block-sharing proof.
 - No Jira keys or ticket numbers in source or comments. (Explain the "why" in plain words; keys belong in commits/PR titles.)
 - Repo-relative or `$HOME`-absolute paths only in all commands and docs — never a bare vault/repo-relative path.
 - **Never write into `~/www/suite`.** Read `deploy.dev.yml` there read-only (`SUITE_DIR`, default `$HOME/www/suite`). All Lab artifacts live under `~/www/spryker-lab` and the per-project `.lab/` dir.
@@ -608,7 +681,7 @@ func ParseVerdict(scriptStdout string) (Verdict, error) {
 // IsTrueCoW reports whether the clone shared blocks. A full byte copy (ext4 with
 // no reflink) returns false so callers on a "fast clone" path can refuse to
 // false-green — the host lane demands a true clonefile/reflink; the CI lane must
-// instead restore from a baked image layer (overlayfs CoW), never this path.
+// instead restore from a baked image layer (budget-gated full copy), never this path.
 func (v Verdict) IsTrueCoW() bool {
 	return v == VerdictClonefile || v == VerdictReflink
 }
@@ -855,7 +928,7 @@ git commit -q -m "Phase 1d Task 4: datastore image-digest resolver (format-lock 
 - Produces: a physical golden set at `$LAB_GOLDEN_ROOT/<version>/{db,session,key_value_store,os}` plus a `metrics.env` sidecar (`INSTALL_PUBLISH_SECONDS=…`, per-store `SIZE_*_BYTES=…`, `SEARCH_DOC_COUNT=…`, `SEARCH_GREEN=…`) that Task 6's Go writer folds into `manifest.json`.
 
 **Pipeline (documented, then scripted):**
-1. `lab up` a fresh stack (Phase 1c) with named data volumes bound to a known scratch dir so the physical dirs are host-reachable for the snapshot copy. (macOS bind-vs-named-volume perf is a carried Phase-0 item; the build lane accepts slower bind I/O for host-copyable dirs — this is a build-time cost, not a runtime cost.)
+1. `lab up` a fresh stack (Phase 1c) with the data dirs **bind-mounted** under a known scratch dir (`LAB_DATA_DIR`) so the physical dirs are host-reachable for the snapshot copy. (Plain bind mounts, not named volumes — the earlier "named volumes bound to a dir" wording was self-contradictory. macOS bind/virtiofs I/O is slower and the **seeded runtime also runs off a bind mount**, so this is a runtime cost too — which is exactly why amendment 9 reinstates the post-restore query-latency probe in Task 7.)
 2. `lab exec -- vendor/bin/install -r $APPLICATION_ENV` — the REAL importer/publisher. TIMED.
 3. `lab exec -- vendor/bin/console publish:trigger-events` then drain the queue and `console sync:data` if the install recipe does not already publish+sync (assert the index is populated, next step) — so the OpenSearch index is COMPLETE, not partial.
 4. Assert readiness BEFORE snapshotting: MariaDB has the demo catalog (a known SKU row), OpenSearch cluster is green AND `page` index doc count > 0. Record `SEARCH_DOC_COUNT`, `SEARCH_GREEN`.
@@ -875,6 +948,8 @@ VERSION="${VERSION:?set VERSION (e.g. 2026-07-02-mariadb)}"
 SUITE_DIR="${SUITE_DIR:-$HOME/www/suite}"
 LAB_GOLDEN_ROOT="${LAB_GOLDEN_ROOT:-$HOME/.lab/golden}"
 APPLICATION_ENV="${APPLICATION_ENV:-docker.dev}"
+# install -r takes a RECIPE name (the deploy file's pipeline), NOT an env value.
+RECIPE="${RECIPE:-docker}"
 # Host-reachable scratch dirs the running stack binds its data volumes to, so the
 # physical dirs can be CoW-copied into the golden store after quiesce.
 SCRATCH="${SCRATCH:-$HOME/.lab/scratch/$VERSION}"
@@ -899,31 +974,40 @@ LAB_DATA_DIR="$SCRATCH" "$LAB" up --no-seed || die "lab up failed"
 # 2) REAL install + publish (TIMED). This is the unenumerable importer/publisher.
 log "install + publish (real, timed)"
 t0=$(date +%s)
-"$LAB" exec -- vendor/bin/install -r "$APPLICATION_ENV" || die "install failed"
+"$LAB" exec -- vendor/bin/install -r "$RECIPE" || die "install failed"
 # Belt-and-braces publish so the search index is COMPLETE, not partial: republish
-# events, drain to the queue, sync into OpenSearch. Safe to re-run if install did it.
+# events, drain the queue, sync into OpenSearch. A failed drain ABORTS the build —
+# a partially-drained queue must never be snapshotted (amendment 5).
 "$LAB" exec -- vendor/bin/console publish:trigger-events || die "publish:trigger-events failed"
-"$LAB" exec -- vendor/bin/console queue:worker:start --stop-when-empty || echo "WARN: queue worker returned nonzero (may be empty)"
-"$LAB" exec -- vendor/bin/console sync:data || echo "WARN: sync:data returned nonzero"
+"$LAB" exec -- vendor/bin/console queue:worker:start --stop-when-empty || die "queue drain failed"
+"$LAB" exec -- vendor/bin/console sync:data || die "sync:data failed"
+# Drain completeness asserted directly at the broker: 0 messages across all queues.
+QDEPTH=$("$LAB" exec -- sh -lc \
+  'curl -fsS -u "$SPRYKER_BROKER_API_USERNAME:$SPRYKER_BROKER_API_PASSWORD" \
+   "http://$SPRYKER_BROKER_API_HOST:$SPRYKER_BROKER_API_PORT/api/queues" \
+   | jq "[.[].messages] | add // 0"' | tr -dc '0-9' || echo unknown)
+[ "${QDEPTH:-1}" = "0" ] || die "broker not drained (messages=$QDEPTH) — refusing to snapshot"
 t1=$(date +%s)
 INSTALL_PUBLISH_SECONDS=$((t1 - t0))
 log "install+publish took ${INSTALL_PUBLISH_SECONDS}s"
 
 # 3) Assert REAL data + COMPLETE index BEFORE snapshot (never trust exit 0 alone).
+# Query the DB via the database service directly (amendment 8) — never by wrapping
+# a mysql client inside vendor/bin/console. No || true: a failed probe fails the build.
 log "assert catalog + search index populated"
-"$LAB" exec -- vendor/bin/console propel:schema:copy >/dev/null 2>&1 || true
-SKU_COUNT=$("$LAB" exec -- vendor/bin/console --no-ansi -q -- \
-  sh -lc 'mysql -N -B -e "select count(*) from spy_product" 2>/dev/null || true' 2>/dev/null | tr -dc '0-9' || true)
-# Prefer a direct DB check via the db service if the above is unavailable:
-[ -z "${SKU_COUNT:-}" ] && SKU_COUNT=$("$LAB" exec -- sh -lc 'echo "select count(*) from spy_product;" | mysql -N -B "$SPRYKER_DB_DATABASE" 2>/dev/null' | tr -dc '0-9' || true)
+PROJECT="${LAB_PROJECT:-lab-$(basename "$SUITE_DIR")}"
+SKU_COUNT=$(docker compose -p "$PROJECT" exec -T database \
+  mariadb -N -B -uspryker -p"$SPRYKER_DB_PASSWORD" "$SPRYKER_DB_DATABASE" \
+  -e "select count(*) from spy_product" | tr -dc '0-9')
 [ "${SKU_COUNT:-0}" -gt 0 ] 2>/dev/null || die "no products in DB after install (SKU_COUNT=${SKU_COUNT:-?})"
 
-# OpenSearch: cluster green + non-empty doc count on the page index.
+# OpenSearch: cluster green + non-empty doc count on the PAGE index specifically —
+# a global _count can be greened by a non-page leftover index (amendment 5).
 OS="$("$LAB" exec -- sh -lc 'echo "$SPRYKER_SEARCH_HOST"' | tr -d '[:space:]')"
-SEARCH_GREEN=$("$LAB" exec -- sh -lc "curl -fsS http://$OS:9200/_cluster/health | jq -r .status" 2>/dev/null || echo unknown)
-SEARCH_DOC_COUNT=$("$LAB" exec -- sh -lc "curl -fsS 'http://$OS:9200/_count' | jq -r .count" 2>/dev/null | tr -dc '0-9' || echo 0)
-[ "${SEARCH_DOC_COUNT:-0}" -gt 0 ] 2>/dev/null || die "OpenSearch index empty after publish (partial index) — doc_count=${SEARCH_DOC_COUNT:-?}"
-log "catalog OK (spy_product=$SKU_COUNT); search status=$SEARCH_GREEN docs=$SEARCH_DOC_COUNT"
+SEARCH_GREEN=$("$LAB" exec -- sh -lc "curl -fsS http://$OS:9200/_cluster/health | jq -r .status")
+SEARCH_DOC_COUNT=$("$LAB" exec -- sh -lc "curl -fsS 'http://$OS:9200/*page*/_count' | jq -r .count" | tr -dc '0-9')
+[ "${SEARCH_DOC_COUNT:-0}" -gt 0 ] 2>/dev/null || die "page index empty after publish (partial index) — doc_count=${SEARCH_DOC_COUNT:-?}"
+log "catalog OK (spy_product=$SKU_COUNT); search status=$SEARCH_GREEN page_docs=$SEARCH_DOC_COUNT"
 
 # 4) QUIESCE — generous timeout so a multi-GB OS index flushes translog before kill.
 log "quiesce (lab down --timeout 120)"
@@ -935,6 +1019,12 @@ log "snapshot physical dirs -> $GOLDEN"
 s0=$(date +%s)
 : > "$GOLDEN/metrics.env"
 TOTAL=0
+# Valkey persistence asserted, not hoped (amendment 6): after quiesce the KV store
+# must hold a non-trivial RDB (sync:data wrote keys); session's RDB must exist.
+KV_RDB=$(find "$SCRATCH/key_value_store" -name '*.rdb' -size +1k | head -1)
+[ -n "$KV_RDB" ] || die "key_value_store RDB missing/empty after quiesce — nothing was persisted"
+find "$SCRATCH/session" -name '*.rdb' | grep -q . || die "session RDB file missing after quiesce"
+
 for store in db session key_value_store os; do
   src="${SRC[$store]}"
   [ -d "$src" ] || die "expected data dir missing: $src (check Phase-1c LAB_DATA_DIR binding)"
@@ -943,6 +1033,8 @@ for store in db session key_value_store os; do
   echo "SIZE_${store}_BYTES=$sz" >> "$GOLDEN/metrics.env"
   verdict=$("$COW" "$src" "$GOLDEN/$store")
   echo "  $store: ${sz} bytes ($verdict)"
+  # Host build hard-fails a silent full copy, same as seed-restore.sh (amendment 6).
+  case "$verdict" in *NONE-full-copy*) die "non-CoW copy for $store ($verdict) on the host build path";; esac
 done
 s1=$(date +%s)
 
@@ -1411,7 +1503,7 @@ Expected: PASS.
 ```bash
 #!/usr/bin/env bash
 # CoW-clone a golden set into the stack's data dirs BEFORE boot. Host (APFS) path
-# only — CI restores from a baked image layer (overlayfs CoW), NOT from here.
+# only — CI restores from a baked image layer (budget-gated full copy), NOT from here.
 set -euo pipefail
 
 GOLDEN_DIR="${GOLDEN_DIR:?set GOLDEN_DIR (a versioned golden set)}"
@@ -1505,9 +1597,9 @@ git commit -q -m "Phase 1d Task 8: lab up --seed CoW-clone restore + format-lock
 
 ---
 
-### Task 9: CI baked-layer golden restore (ext4 has no reflink)
+### Task 9: CI baked-layer golden restore (ext4 has no reflink; honest full copy, budget-gated)
 
-> The CI counterpart to Task 8. `ubuntu-latest` is ext4 → host `cp --reflink` is a silent full copy → the host CoW path (Task 8) MUST NOT be used in CI. Instead, bake the golden set into an OCI image layer and restore via overlayfs CoW (the proven pull-and-run reuse path). This task authors the bake + CI-restore scripts and a workflow; the Docker-heavy execution is controller/foreground.
+> The CI counterpart to Task 8. `ubuntu-latest` is ext4 → host `cp --reflink` is a silent full copy → the host CoW path (Task 8) MUST NOT be used in CI. Instead, bake the golden set into an OCI image layer and **copy it out** on the runner. **Be honest about the mechanism (amendment 1): this is a full multi-GB copy, not CoW** — acceptable because it is a local, sequential copy from an already-pulled layer (tens of seconds vs the ~5-min `build-db`), and *gated* by `LAB_RESTORE_BUDGET_SECONDS`. We deliberately do not run datastores directly off the layer: overlayfs copy-up is file-granular, so MariaDB's first write to a multi-GB ibd file would copy the whole file up. This task authors the bake + CI-restore scripts and a workflow; the Docker-heavy execution is controller/foreground.
 
 **Files:**
 - Create: `~/www/spryker-lab/scripts/snapshot/bake-golden-image.sh`
@@ -1516,14 +1608,14 @@ git commit -q -m "Phase 1d Task 8: lab up --seed CoW-clone restore + format-lock
 
 **Interfaces:**
 - `bake-golden-image.sh`: `GOLDEN_DIR` + `IMAGE_REF` → builds an image that `COPY`s the four physical dirs to `/golden/{db,session,key_value_store,os}` and pushes to GHCR (needs `GITHUB_TOKEN` + `packages:write` — matches the proven docker-sdk reuse-image path).
-- `ci-restore.sh`: `IMAGE_REF` + `DATA_DIR` → pulls the baked image, `docker create`s it, `docker cp`s `/golden/*` into the runner's data dirs (overlayfs-backed, CoW for free), then the CI `lab up --profile ci` binds those dirs. Prints `CI_RESTORE_OK`. Never calls `cow-copy.sh` (which would report `NONE-full-copy` and, worse, actually be a slow full copy).
+- `ci-restore.sh`: `IMAGE_REF` + `DATA_DIR` → pulls the baked image, `docker create`s it, `docker cp`s `/golden/*` into the runner's data dirs — an explicit full copy, **timed**: writes `RESTORE_SECONDS` into `$DATA_DIR/restore-metrics.env` and **fails if it exceeds `LAB_RESTORE_BUDGET_SECONDS` (default 120)**. Then the CI `lab up --profile ci` binds those dirs. Prints `CI_RESTORE_OK <seconds>s`. Never calls `cow-copy.sh` (its `NONE-full-copy` verdict is expected here; the budget gate is the honest control instead).
 
 - [ ] **Step 1: Write `scripts/snapshot/bake-golden-image.sh`**
 
 ```bash
 #!/usr/bin/env bash
-# Bake a host-built golden set into an OCI image layer for CI restore (overlayfs
-# CoW). LONG on multi-GB data — run foreground from the controller.
+# Bake a host-built golden set into an OCI image layer for the CI restore copy.
+# LONG on multi-GB data — run foreground from the controller.
 set -euo pipefail
 GOLDEN_DIR="${GOLDEN_DIR:?set GOLDEN_DIR}"
 IMAGE_REF="${IMAGE_REF:?set IMAGE_REF (e.g. ghcr.io/<org>/lab-golden:<version>-mariadb)}"
@@ -1531,21 +1623,20 @@ IMAGE_REF="${IMAGE_REF:?set IMAGE_REF (e.g. ghcr.io/<org>/lab-golden:<version>-m
 for s in db session key_value_store os; do
   [ -d "$GOLDEN_DIR/$s" ] || { echo "FAIL: missing $GOLDEN_DIR/$s" >&2; exit 1; }
 done
+[ -f "$GOLDEN_DIR/manifest.json" ] || { echo "FAIL: missing $GOLDEN_DIR/manifest.json" >&2; exit 1; }
 
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
-# Reference the golden dirs via build context; a scratch base keeps the layer lean.
+# All COPY sources resolve against the build context ($GOLDEN_DIR); the manifest
+# rides along so CI can format-lock-verify BEFORE restore.
 cat > "$build/Dockerfile" <<'EOF'
 FROM scratch
 COPY db              /golden/db
 COPY session         /golden/session
 COPY key_value_store /golden/key_value_store
 COPY os              /golden/os
+COPY manifest.json   /golden/manifest.json
 EOF
-
-# Also carry the manifest so CI can format-lock-verify before restore.
-cp "$GOLDEN_DIR/manifest.json" "$build/manifest.json"
-printf '\nCOPY manifest.json /golden/manifest.json\n' >> "$build/Dockerfile"
 
 docker build -t "$IMAGE_REF" -f "$build/Dockerfile" "$GOLDEN_DIR"
 docker push "$IMAGE_REF"
@@ -1556,10 +1647,14 @@ echo "BAKE_OK $IMAGE_REF"
 
 ```bash
 #!/usr/bin/env bash
-# CI golden restore via a baked image layer (NO host reflink — ext4 has none).
+# CI golden restore from a baked image layer. HONESTY NOTE (amendment 1): this is
+# a full copy out of a local layer — not CoW (ext4 has no reflink, and running
+# datastores directly off the layer risks file-granular overlayfs copy-up on
+# multi-GB ibd files). The control is the time budget, not a CoW claim.
 set -euo pipefail
 IMAGE_REF="${IMAGE_REF:?set IMAGE_REF}"
 DATA_DIR="${DATA_DIR:?set DATA_DIR}"
+LAB_RESTORE_BUDGET_SECONDS="${LAB_RESTORE_BUDGET_SECONDS:-120}"
 
 if [ "$(uname)" = "Linux" ]; then
   sudo -n sysctl -w vm.max_map_count=262144 || echo "WARN: could not raise vm.max_map_count" >&2
@@ -1569,13 +1664,21 @@ docker pull "$IMAGE_REF"
 cid="$(docker create "$IMAGE_REF")"
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 mkdir -p "$DATA_DIR"
+t0=$(date +%s)
 for s in db session key_value_store os; do
   rm -rf "${DATA_DIR:?}/$s"
   docker cp "$cid:/golden/$s" "$DATA_DIR/$s"
   [ -d "$DATA_DIR/$s" ] || { echo "FAIL: restore missing $s" >&2; exit 1; }
 done
 docker cp "$cid:/golden/manifest.json" "$DATA_DIR/manifest.json"
-echo "CI_RESTORE_OK"
+t1=$(date +%s)
+RESTORE_SECONDS=$((t1 - t0))
+echo "RESTORE_SECONDS=$RESTORE_SECONDS" > "$DATA_DIR/restore-metrics.env"
+if [ "$RESTORE_SECONDS" -gt "$LAB_RESTORE_BUDGET_SECONDS" ]; then
+  echo "FAIL: restore took ${RESTORE_SECONDS}s > budget ${LAB_RESTORE_BUDGET_SECONDS}s" >&2
+  exit 1
+fi
+echo "CI_RESTORE_OK ${RESTORE_SECONDS}s"
 ```
 
 ```bash
@@ -1602,18 +1705,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Restore golden set from baked layer (overlayfs CoW, NOT reflink)
+      - name: Restore golden set from baked layer (honest full copy, budget-gated)
         run: DATA_DIR="$RUNNER_TEMP/labdata" IMAGE_REF="${{ inputs.image_ref }}" bash scripts/snapshot/ci-restore.sh
-      - name: Boot seeded stack (ci profile) and assert real data + full index
+      - name: Format-lock verify BEFORE boot (amendment 2 — same guard as the host path)
         run: |
           go build -o lab ./cmd/lab
+          ./lab snapshot verify --manifest "$RUNNER_TEMP/labdata/manifest.json" --compose .lab/compose.yml
+      - name: Boot seeded stack (ci profile) and assert real data + full index
+        run: |
           # Phase-1c ci profile binds DATA_DIR; --seed skipped (already restored).
           LAB_DATA_DIR="$RUNNER_TEMP/labdata" ./lab up --profile ci --no-seed
           for i in $(seq 1 180); do ./lab exec -- sh -lc 'curl -fsS http://$SPRYKER_SEARCH_HOST:9200/_cluster/health | grep -q green' && break; sleep 1; done
-          DOCS=$(./lab exec -- sh -lc 'curl -fsS http://$SPRYKER_SEARCH_HOST:9200/_count | jq -r .count')
-          echo "CI seeded doc_count=$DOCS"
+          # Page index specifically (amendment 5) — a global _count can green on a leftover index.
+          DOCS=$(./lab exec -- sh -lc 'curl -fsS "http://$SPRYKER_SEARCH_HOST:9200/*page*/_count" | jq -r .count')
+          echo "CI seeded page_doc_count=$DOCS"
           test "$DOCS" -gt 0
-          ./lab exec -- sh -lc 'echo "select count(*) from spy_product;" | mysql -N -B "$SPRYKER_DB_DATABASE"' | grep -vqx 0
+          docker compose -p lab exec -T database mariadb -N -B -uspryker -p"$SPRYKER_DB_PASSWORD" "$SPRYKER_DB_DATABASE" \
+            -e "select count(*) from spy_product" | grep -vqx 0
 ```
 
 - [ ] **Step 4: Static-validate scripts + workflow (no Docker, no push)**
@@ -1632,7 +1740,7 @@ Expected: both `bash -n` OK; `WORKFLOW_YAML_OK`. (Actual bake+push+CI-run is a c
 ```bash
 cd ~/www/spryker-lab
 git add scripts/snapshot/bake-golden-image.sh scripts/snapshot/ci-restore.sh .github/workflows/golden-smoke.yml
-git commit -q -m "Phase 1d Task 9: CI baked-layer golden restore (overlayfs CoW, not ext4 reflink)"
+git commit -q -m "Phase 1d Task 9: CI baked-layer golden restore (budget-gated full copy, not ext4 reflink)"
 ```
 
 ---
@@ -1757,8 +1865,9 @@ func ListGolden(l Layout) ([]Manifest, error) {
 - [ ] **Step 5: Write `docs/golden-set-lifecycle.md`**
 
 Document, in prose (this is the design deliverable for storage/distribution + refresh cadence the task requires):
-- **Storage/distribution.** Local golden sets live under `$HOME/.lab/golden/<version>/` (host CoW clone source), gitignored, never committed (multi-GB). For CI + sharing, the same set is baked into a GHCR OCI image `ghcr.io/<org>/lab-golden:<version>` (Task 9) and restored via overlayfs CoW. Rationale for OCI-over-artifact: content-addressed layer dedup across versions, `docker pull` resume/caching on runners, and it reuses the proven pull-and-run image-reuse path — vs a GH artifact which is a flat re-download every run with a size cap.
-- **Refresh cadence.** Rebuild a golden set when EITHER (a) the DB schema changes (Propel migrations / new modules) OR (b) demo/fixture data changes OR (c) a **pinned datastore image digest** bumps (format-lock — any engine bump invalidates EVERY existing golden set). Version tag encodes date + engine; a schema/demo change mid-day gets a new date-suffixed or `-r2` tag. The rebuild IS the full `lab snapshot build` (Task 5–7) — a first-class documented op, not an afterthought.
+- **Storage/distribution.** Local golden sets live under `$HOME/.lab/golden/<version>/` (host CoW clone source), gitignored, never committed (multi-GB). For CI + sharing, the same set is baked into a GHCR OCI image `ghcr.io/<org>/lab-golden:<version>` (Task 9) and restored via a budget-gated full copy out of the pulled layer (amendment 1). Rationale for OCI-over-artifact: content-addressed layer dedup across versions, `docker pull` resume/caching on runners, and it reuses the proven pull-and-run image-reuse path — vs a GH artifact which is a flat re-download every run with a size cap.
+- **Refresh cadence.** Rebuild a golden set when EITHER (a) the DB schema changes broadly (many Propel migrations / new modules) OR (b) demo/fixture data changes OR (c) a **pinned datastore image digest** bumps (format-lock — any engine bump invalidates EVERY existing golden set). Version tag encodes date + engine; a schema/demo change mid-day gets a new date-suffixed or `-r2` tag. The rebuild IS the full `lab snapshot build` (Task 5–7) — a first-class documented op, not an afterthought. **But a rebuild is the refresh path, not the answer to a one-migration branch:** day-to-day drift is handled by "base + delta" — `lab up --seed` warns on pending migrations (manifest suite-SHA vs worktree HEAD) and `lab up --seed --migrate` applies them on top of the restored base (amendment 3).
+- **Retention.** `lab snapshot prune --keep <n>` (default 2) removes older sets under `$HOME/.lab/golden` — multi-GB date-named sets accumulate fast (amendment 13). Selection for `--seed` without `--golden` is **engine-aware** (amendment 11).
 - **Format-lock invalidation.** Because a physical dir is tied to the exact engine build, the manifest's per-store digest is the compatibility key; `lab up --seed` refuses a mismatched set (Task 8 `VerifyGoldenForStack`). Bumping `mariadb`/`opensearch`/`valkey` digests is therefore a golden-set-rebuild trigger, called out so it is never a silent surprise.
 - **Matrix.** One golden set per DB×DMS variant (per design.md CI section); the version tag carries the engine so `mariadb` and `postgres` sets coexist under the root.
 
@@ -1786,7 +1895,7 @@ git commit -q -m "Phase 1d Task 10: snapshot list + golden-set lifecycle/refresh
 **Spec / decision coverage (1d scope):**
 - Golden set = OUTPUT of a REAL `install + publish` (never a logical dump); belt-and-braces publish→drain→sync so the OpenSearch index is COMPLETE, asserted by non-empty doc count before snapshot → Task 5. ✓ (Directly honours the CC-39495 / partial-index constraints from design.md.)
 - Snapshot the four physical dirs — MariaDB + **two** Valkey (`session`, `key_value_store`) + OpenSearch — quiesced via a generous `lab down --timeout 120` → Tasks 1 (`DataStores` = 4), 5. ✓
-- CoW: APFS `cp -c` on macOS via the PROVEN `cow-copy.sh`; the `IsTrueCoW` gate + `seed-restore.sh` verdict check stop a silent full-copy false-green; **CI uses a baked OCI layer (overlayfs CoW), never host reflink** → Tasks 3, 8, 9. ✓
+- CoW: APFS `cp -c` on macOS via the PROVEN `cow-copy.sh`; the `IsTrueCoW` gate + `seed-restore.sh` verdict check stop a silent full-copy false-green; **CI uses a baked OCI layer (honest budget-gated full copy), never host reflink** → Tasks 3, 8, 9. ✓
 - Pin datastore images by digest; manifest records `image@sha256:…`; restore refuses a digest-drifted golden set (format-lock) → Tasks 2 (`Validate`), 4 (digest resolve), 8 (`VerifyGoldenForStack`). ✓
 - **Top carried risk CONFRONTED, not deferred** — Task 7 executes the real multi-GB build and RECORDS install+publish time, per-store + total size, snapshot time, seeded-boot-to-green, and OpenSearch cold-recovery doc-parity, with an explicit Y/N verdict on each of the three Phase-0 sub-risks. ✓
 - Storage/distribution (local dir vs GHCR OCI layer) + refresh cadence (schema/demo/digest triggers; per DB×DMS matrix) designed → Tasks 9, 10 (`golden-set-lifecycle.md`). ✓

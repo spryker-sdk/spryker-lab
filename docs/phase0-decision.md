@@ -66,8 +66,33 @@ prefers reusing DockerSDK's generator patterns — revisit at Phase-1 start.)
    OpenSearch cold-recovery — the top risk.
 2. RabbitMQ-management baseline still unproven locally (env cookie perms + host load) —
    re-run on a clean/CI host.
-3. LavinMQ under real Spryker publish/queue traffic, and its non-env credential setup.
+3. LavinMQ under real Spryker publish/queue traffic, and its non-env credential setup
+   (broker-init creates vhost + `spryker` user via the mgmt API — plan slice 1f).
 4. FrankenPHP: real healthcheck + HTTP→HTTPS/TLS-termination decision; worker-mode safety
    (classic mode is the MVP default).
-5. CI baked image-layer restore mechanism (since ext4 has no reflink); macOS
-   named-volume-vs-bind-mount (virtiofs) perf.
+5. CI baked image-layer restore: honestly a budget-gated **full copy** out of the layer
+   (ext4 has no reflink; running datastores directly off the layer risks file-granular
+   overlayfs copy-up on multi-GB ibd files); macOS named-volume-vs-bind-mount (virtiofs)
+   perf — the seeded runtime runs off the bind mount, so post-restore query latency must
+   be measured, not just boot time.
+
+## Added by the 2026-07-02 plan review (same status: named, not dropped)
+6. **Worker + scheduler are Phase-1 scope, not extras.** Without `queue:worker:start`
+   publish-and-sync never drains (Backoffice edits never reach storefront/search); without
+   cron-driven `oms:check-condition`/`oms:check-timeout` orders never advance. Jenkins's
+   *function* is replaced by a worker sidecar + supercronic (plan slice 1f).
+7. **Broker topology is not in the golden snapshot** — seeded boot must run broker-init
+   (vhost + user via mgmt API, then `console queue:setup`) because the install pipeline
+   that normally creates it is skipped on `--seed` (1f).
+8. **Frontend assets**: Node stays out of the app image; a one-shot `node:24` builder
+   service + `lab assets` + first-boot trigger are Phase-1 scope (1f). Unbuilt
+   `public/*/assets` = broken storefront/backoffice and failing UI test suites.
+9. **Snapshot staleness is "base + delta"**: post-restore `propel:migration:check` warning
+   + `lab up --seed --migrate`; manifest suite-SHA compared to worktree HEAD. A full golden
+   rebuild is the refresh path, never the answer to a one-migration branch (1d).
+10. **Env-contract completeness**: broker AMQP creds + `SPRYKER_BROKER_CONNECTIONS`,
+    FE/BE session split with per-endpoint namespaces, inter-app hosts
+    (`SPRYKER_ZED_HOST`, `SPRYKER_YVES_HOST_*`, Glue hosts), app secrets, DMS store
+    identity shared between app services and CLI (1c).
+11. **Spike G** (cheap, pre-Phase-2): FrankenPHP per-site `env` on `php_server` may
+    collapse the one-process-per-app fan-out.

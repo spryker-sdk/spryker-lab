@@ -17,8 +17,14 @@ assumptions (FrankenPHP serves Spryker; authoritative PHP ext set on Alpine; Lav
 AMQP + management API; APFS clonefile snapshot restore; Caddy host-routing; deploy.dev.yml → compose
 generation). Decisions are fixed in `docs/phase0-decision.md`.
 
-**Phase 1 (MVP): in planning.** Decomposed into 1a (Go generator core) → 1b (FrankenPHP app image) →
-1c (`lab up`/down + routing) → 1d (golden snapshot seeding) → 1e (cli command execution).
+**Phase 1 (MVP): in progress.** 1a (Go generator core) is implemented; 1b–1f are planned.
+Decomposition: 1a → 1b (FrankenPHP app image) → 1c (`lab up`/down + routing) →
+1f (worker/scheduler + broker-init + assets builder) → 1d (golden snapshot seeding), with
+1e (cli command execution) off 1c. A full plan review (2026-07-02) added binding
+**"Post-review amendments"** sections to every plan — where an amendment contradicts older
+plan text, the amendment wins — plus slice 1f for the pieces that make the stack *usable*
+rather than merely booted (publish-and-sync worker, OMS scheduler, broker vhost/user init,
+frontend asset build).
 
 ## Running a spike
 
