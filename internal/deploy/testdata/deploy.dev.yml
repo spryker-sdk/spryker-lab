@@ -1,0 +1,48 @@
+version: '0.1'
+namespace: spryker
+tag: 'dev'
+environment: docker.dev
+image:
+    tag: spryker/php:8.4
+    php:
+        enabled-extensions:
+            - otel
+            - amqp
+        ini:
+            'upload_max_filesize': '100M'
+            'post_max_size': '100M'
+regions:
+    EU:
+        services:
+            database:
+                database: eu-docker
+                username: spryker
+                password: secret
+            broker:
+                namespace: eu-docker
+            key_value_store:
+                namespace: 1
+            search:
+                namespace: eu_search
+services:
+    database:
+        engine: mysql
+        version: mariadb-11.8
+        root:
+            username: 'root'
+            password: 'secret'
+    broker:
+        engine: rabbitmq
+        version: '4.1'
+        api:
+            username: 'spryker'
+            password: 'secret'
+    session:
+        engine: valkey
+    key_value_store:
+        engine: valkey
+    search:
+        engine: opensearch
+        version: '1.3'
+    mail_catcher:
+        engine: mailpit
