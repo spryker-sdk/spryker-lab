@@ -1,0 +1,53 @@
+#!/bin/sh
+# Spryker Lab app-image entrypoint.
+#   1. Toggles Xdebug from LAB_XDEBUG (on|off) into a php conf.d ini.
+#   2. Auto-detects the debug client host (host.docker.internal on macOS/Win;
+#      falls back to the default gateway on plain Linux) unless overridden.
+#   3. Renders the Caddyfile document root from LAB_ENTRYPOINT (Task 3).
+#   4. exec's docker-php-entrypoint (which hands off to FrankenPHP) as PID 1.
+set -eu
+
+XDEBUG_INI=/usr/local/etc/php/conf.d/zz-lab-xdebug.ini
+LAB_XDEBUG="${LAB_XDEBUG:-off}"
+LAB_XDEBUG_CLIENT_PORT="${LAB_XDEBUG_CLIENT_PORT:-9003}"
+
+# Debug host: explicit override wins; else host.docker.internal (Docker Desktop /
+# OrbStack resolve it); on plain Linux where it may be unresolved, fall back to
+# the container's default gateway so a Linux dev/CI box still reaches the IDE.
+if [ -n "${LAB_XDEBUG_CLIENT_HOST:-}" ]; then
+    xdebug_host="$LAB_XDEBUG_CLIENT_HOST"
+elif getent hosts host.docker.internal >/dev/null 2>&1; then
+    xdebug_host="host.docker.internal"
+else
+    xdebug_host="$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')"
+    [ -n "$xdebug_host" ] || xdebug_host="host.docker.internal"
+fi
+
+case "$LAB_XDEBUG" in
+    on|On|ON|1|true)
+        cat > "$XDEBUG_INI" <<EOF
+; Managed by lab-entrypoint.sh (LAB_XDEBUG=on).
+zend_extension=xdebug
+xdebug.mode=debug
+xdebug.start_with_request=yes
+xdebug.discover_client_host=false
+xdebug.client_host=${xdebug_host}
+xdebug.client_port=${LAB_XDEBUG_CLIENT_PORT}
+EOF
+        echo "lab-entrypoint: Xdebug ON -> ${xdebug_host}:${LAB_XDEBUG_CLIENT_PORT}" >&2
+        ;;
+    *)
+        cat > "$XDEBUG_INI" <<EOF
+; Managed by lab-entrypoint.sh (LAB_XDEBUG=off).
+zend_extension=xdebug
+xdebug.mode=off
+EOF
+        echo "lab-entrypoint: Xdebug OFF" >&2
+        ;;
+esac
+
+# Task 3 inserts Caddyfile root rendering here.
+
+# Chain through the base image's shim: it maps a leading --flag argv to
+# `frankenphp run ...` and exec's anything else (e.g. `php -i`) directly.
+exec docker-php-entrypoint "$@"
