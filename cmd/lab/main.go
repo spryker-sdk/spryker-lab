@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"spryker-lab/internal/deploy"
+	"spryker-lab/internal/generate"
 )
 
 func main() {
@@ -20,17 +23,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "generate":
 		fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		deploy := fs.String("deploy", "", "path to deploy.dev.yml (required)")
+		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (required)")
 		out := fs.String("out", ".lab", "output directory")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *deploy == "" {
+		if *deployPath == "" {
 			fmt.Fprintln(stderr, "error: --deploy is required")
 			return 2
 		}
-		// Real generation is wired in Task 7.
-		fmt.Fprintf(stdout, "would generate from %s into %s\n", *deploy, *out)
+		cfg, err := deploy.Parse(*deployPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := generate.Generate(cfg, *out); err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "generated compose.yml, env/app.env, Caddyfile in %s\n", *out)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate'\n", args[0])

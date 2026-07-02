@@ -30,11 +30,12 @@ func TestRun_GenerateMissingDeploy_Fails(t *testing.T) {
 
 func TestRun_GenerateOK_ReportsPaths(t *testing.T) {
 	var out, errBuf bytes.Buffer
-	code := run([]string{"generate", "--deploy", "x.yml", "--out", "outdir"}, &out, &errBuf)
+	tmp := t.TempDir()
+	code := run([]string{"generate", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "outdir") {
-		t.Fatalf("expected out dir echoed, got %q", out.String())
+	if !strings.Contains(out.String(), "generated") {
+		t.Fatalf("expected success message, got %q", out.String())
 	}
 }
