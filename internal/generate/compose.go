@@ -32,11 +32,7 @@ func Compose(c *deploy.Config) ([]byte, error) {
 		return nil, err
 	}
 	// The single region's DB block carries the app database name + creds.
-	var db deploy.RegionDatabase
-	for _, r := range c.Regions {
-		db = r.Services.Database
-		break
-	}
+	db := c.PrimaryRegion().Services.Database
 
 	cf := composeFile{Services: map[string]composeService{
 		"database": {

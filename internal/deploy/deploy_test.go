@@ -1,6 +1,10 @@
 package deploy
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParse_RealisticFixture(t *testing.T) {
 	c, err := Parse("testdata/deploy.dev.yml")
@@ -32,5 +36,17 @@ func TestParse_RealisticFixture(t *testing.T) {
 	}
 	if got := string(eu.Services.Search.Namespace); got != "eu_search" {
 		t.Errorf("Search.Namespace = %q, want eu_search", got)
+	}
+}
+
+func TestParse_NoRegions_Errors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "no-regions.yml")
+	content := "environment: docker.dev\nservices:\n  database:\n    engine: mysql\n    version: mariadb-11.8\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(path); err == nil {
+		t.Fatal("expected error for deploy file with no regions")
 	}
 }

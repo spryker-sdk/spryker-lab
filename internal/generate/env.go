@@ -12,11 +12,7 @@ import (
 // against the real project config. Order is fixed for deterministic output.
 func Env(c *deploy.Config) string {
 	// The single region's DB block carries the app database name + creds.
-	var db deploy.RegionDatabase
-	for _, r := range c.Regions {
-		db = r.Services.Database
-		break
-	}
+	db := c.PrimaryRegion().Services.Database
 	lines := [][2]string{
 		{"# Lab service-connection contract (LAB_*). Reconciled to SPRYKER_* in Phase 1c.", ""},
 		{"APPLICATION_ENV", c.Environment},
