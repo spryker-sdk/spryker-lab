@@ -43,3 +43,10 @@ ENTRYPOINT ["/usr/local/bin/lab-entrypoint.sh"]
 # Declaring ENTRYPOINT resets the base image's CMD — restate it verbatim so the
 # default command is still FrankenPHP against /etc/frankenphp/Caddyfile.
 CMD ["--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"]
+
+# Real healthcheck: HTTP-probe the served static /lab-health route. Replaces the
+# base image's :2019 admin-endpoint check, which reaps the container in ~6s on
+# hosts where :2019 isn't reachable (Spike A/B finding). Uses LAB_HTTP_PORT so it
+# tracks the port the Caddyfile is rendered on.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 \
+    CMD curl -fsS "http://127.0.0.1:${LAB_HTTP_PORT:-80}/lab-health" >/dev/null || exit 1
