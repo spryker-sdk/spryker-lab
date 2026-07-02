@@ -1,0 +1,35 @@
+# Spryker Lab application image — lean Alpine FrankenPHP serving Spryker front
+# controllers (public/<App>/index.php) via Caddy php_server.
+#
+# Spryker CODE IS NOT BAKED IN. The suite is bind-mounted read-only at /app at
+# run time (see the compose/run wiring). This image carries only the runtime:
+# the FrankenPHP/Caddy binary plus the authoritative PHP extension set.
+FROM dunglas/frankenphp:1-php8.4-alpine
+
+# Authoritative extension set, proven by `composer check-platform-reqs --no-dev
+# --lock` against the real suite lock in Spike A. grpc + ftp are required beyond
+# the obvious set; every extension below compiles on the musl/Alpine base.
+RUN install-php-extensions \
+    pdo_pgsql pgsql pdo_mysql mysqli intl gd bcmath gmp redis amqp \
+    opcache sockets pcntl zip mbstring readline yaml uuid sodium curl \
+    ftp grpc
+
+# Dev/observability extensions compiled IN but left disabled by default. Xdebug
+# is toggled at run time by the entrypoint (Task 2); opentelemetry is present
+# for later use. Installed in a separate layer so their availability is explicit.
+RUN install-php-extensions xdebug opentelemetry
+
+# Xdebug ships compiled-in but OFF: replace the installer's auto-enable ini with
+# a single lab-controlled loader ini defaulting mode=off. The zz- prefix loads
+# last; the entrypoint (Task 2) rewrites this same file from LAB_XDEBUG.
+RUN rm -f /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini \
+ && printf 'zend_extension=xdebug\nxdebug.mode=off\n' \
+    > /usr/local/etc/php/conf.d/zz-lab-xdebug.ini
+
+# Dev-friendly opcache: always revalidate the bind-mounted code (incl. regenerated
+# src/Generated) so the container never serves stale code from an invisible cache.
+RUN printf 'opcache.validate_timestamps=1\nopcache.revalidate_freq=0\n' \
+    > /usr/local/etc/php/conf.d/zz-lab-opcache.ini
+
+# Front controllers live under /app/public/<App>; the code mount provides them.
+WORKDIR /app
