@@ -1,0 +1,22 @@
+{
+	auto_https off
+	frankenphp
+}
+
+:__LAB_HTTP_PORT__ {
+	# Real healthcheck target: static 200, no PHP, no datastore. The container
+	# HEALTHCHECK curls this, so health reflects "FrankenPHP is serving" and does
+	# not depend on the seeded stack being up.
+	handle /lab-health {
+		root * /app-health
+		rewrite * /lab-health
+		file_server
+		header Content-Type text/plain
+	}
+
+	# Spryker front controller for the selected entry-point.
+	handle {
+		root * /app/public/__LAB_ENTRYPOINT__
+		php_server
+	}
+}

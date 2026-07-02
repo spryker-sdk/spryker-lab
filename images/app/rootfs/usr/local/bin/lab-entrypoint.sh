@@ -46,7 +46,7 @@ EOF
         ;;
 esac
 
-# Task 3 inserts Caddyfile root rendering here.
+/usr/local/bin/lab-render-caddyfile.sh
 
 # Chain through the base image's shim: it maps a leading --flag argv to
 # `frankenphp run ...` and exec's anything else (e.g. `php -i`) directly.

@@ -33,7 +33,7 @@ WORKDIR /app
 
 # Baked-in rootfs: entrypoint + default (off) Xdebug ini.
 COPY rootfs/ /
-RUN chmod +x /usr/local/bin/lab-entrypoint.sh
+RUN chmod +x /usr/local/bin/lab-entrypoint.sh /usr/local/bin/lab-render-caddyfile.sh
 
 # Run through our entrypoint (toggles Xdebug, renders Caddyfile root), which
 # then chains to the base image's docker-php-entrypoint shim; the CMD below
