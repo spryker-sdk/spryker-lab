@@ -27,25 +27,30 @@ behaviour (FrankenPHP 308-redirects HTTP→:443 by default). Also: mount custom 
 at `/etc/frankenphp/Caddyfile` (this image's baked CMD), not `/etc/caddy/Caddyfile`.
 
 ## Broker
-Decision: **LavinMQ for the MVP**, RabbitMQ-with-management as fallback. Rationale:
-Spike C — LavinMQ 2.0.0 passed BOTH AMQP 0-9-1 round-trip AND Spryker's management HTTP
-API (`GET /api/queues/%2F/lab.spike.q` → HTTP 200 with RabbitMQ-compatible JSON that
-Spryker's `Manager` parses). Carried caveats: (1) `cloudamqp/lavinmq:2.0.0` ignores
-`LAVINMQ_DEFAULT_USER/PASSWORD` (boots `guest`) → set creds via config file / mgmt API
-to match Spryker's `spryker`/`secret`; (2) validate LavinMQ's `/api/queues` under real
-Spryker publish/queue traffic in Phase 1. RabbitMQ-management baseline was
-environment-blocked locally (`.erlang.cookie: eacces` under host load avg ~14) — re-run
-on a clean/CI host to complete the head-to-head before finalizing.
+Decision: **LavinMQ for the MVP** (gated on Phase-1 validation), RabbitMQ-with-management
+as the confirmed fallback. Rationale: Spike C — on the hardened verify, BOTH brokers passed
+BOTH channels: AMQP 0-9-1 round-trip and the management API `GET /api/queues/%2F/lab.spike.q`
+→ HTTP 200 returning the queue by name. The head-to-head is complete (an earlier RabbitMQ
+attempt hit a transient `.erlang.cookie: eacces` under host load, not reproduced with the
+fixed script). **Scope/gating (per review):** the spike proved the *existence+name* shape
+Spryker's `Manager` keys on, NOT its full purge/list/create behaviour — so the LavinMQ choice
+is provisional until validated under real Spryker publish/queue traffic in Phase 1. Carried
+caveat: `cloudamqp/lavinmq:2.0.0` ignores `LAVINMQ_DEFAULT_USER/PASSWORD` (boots `guest`) → set
+LavinMQ creds via config file / mgmt API to match Spryker's `spryker`/`secret`. If LavinMQ's
+`Manager` behaviour proves awkward, fall back to RabbitMQ-with-management (proven here).
 
 ## Snapshot restore mechanism
-Decision: **APFS `cp -c` clonefile on host; baked image-layer restore in CI.** Rationale:
-Spike D — on APFS all three physical data dirs (MariaDB, Valkey, OpenSearch) cloned via
-`cp -c` in 0.41 s (`COW=apfs-clonefile`), the cloned stack returned all seeded data
-(OpenSearch recovered cleanly from a cold copy), and a 200-round-trip perf probe showed
-no CoW degradation. CI cannot rely on host reflink (ext4 on ubuntu-latest has none →
-`cow-copy.sh` reports `COW=NONE-full-copy`), so the CI fast lane uses a baked
-image-layer restore instead. Top carried Phase-1 risk: the real multi-GB
-`install + publish` snapshot round-trip (only toy data proven so far).
+Decision: **APFS `cp -c` clonefile on host; baked image-layer restore in CI** — mechanism
+proven, viability at real scale gated on Phase-1. Rationale: Spike D — on APFS all three
+physical data dirs (MariaDB, Valkey, OpenSearch) cloned via `cp -c` in ~0.2–0.4 s, the cloned
+stack returned all seeded data (OpenSearch recovered cleanly from a cold copy), and a
+200-round-trip perf probe showed no CoW degradation. **Block-sharing is measured, not assumed:**
+a `cow_proof` step clones a 512 MB file and confirms it consumed 0 MB of disk (shared extents),
+so a silent `cp -c` full-copy fallback would be caught. CI cannot rely on host reflink (ext4 on
+ubuntu-latest has none → `cow-copy.sh` reports `COW=NONE-full-copy`), so the CI fast lane uses a
+baked image-layer restore instead. **Gating:** only toy data was exercised — the decision's
+viability at multi-GB (`install + publish`) scale is the top carried Phase-1 risk and must be
+validated before the MVP relies on it.
 
 ## CLI / generator language
 Decision: **Go single static binary.** Rationale: Spike F — bash + `yq` mapped the flat
