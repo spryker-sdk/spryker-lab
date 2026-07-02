@@ -9,3 +9,7 @@ snapshots/
 *.key
 # IDE
 .idea/
+# Go build artifacts
+/lab
+*.test
+*.out
