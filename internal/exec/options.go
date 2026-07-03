@@ -5,6 +5,15 @@ package exec
 
 import "spryker-lab/internal/deploy"
 
+// defaultProject is Resolve's last-resort fallback when a caller leaves
+// Project unset — it exists so this package stays usable as a library with
+// no per-worktree naming logic of its own (that would require importing
+// internal/stack, which this package deliberately does not depend on). The
+// `lab` CLI itself never relies on this fallback for exec/console/cli/
+// testing: cmd/lab's runExecLike derives the same per-worktree project name
+// `lab up` used (stack.ProjectName(cwd)) before calling Resolve, so a plain
+// `lab exec` targets the stack that's actually running. An explicit
+// --project always overrides both.
 const (
 	defaultProject = "lab"
 	defaultOutDir  = ".lab"
@@ -15,7 +24,7 @@ const (
 // Options is the fully-specified request to run one command in the cli
 // service.
 type Options struct {
-	Project     string   // compose project (from `lab up`); default "lab"
+	Project     string   // compose project (from `lab up`); Resolve defaults to "lab" as a last resort — the CLI always sets this from stack.ProjectName first
 	OutDir      string   // dir holding the generated compose.yml; default ".lab"
 	Bin         string   // the vendor/bin binary, e.g. "console", "codecept"
 	Args        []string // arguments passed through to the binary

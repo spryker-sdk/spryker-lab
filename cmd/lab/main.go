@@ -310,6 +310,20 @@ func runExecLike(kind exec.Kind, args []string, stdin io.Reader, stdout, stderr 
 			return 2
 		}
 	}
+
+	// The compose project must match what `lab up` derived, or exec/console/
+	// cli/testing dispatch to a project that was never brought up. `lab up`
+	// derives it from the worktree cwd via stack.ProjectName; do the same
+	// here whenever the caller didn't pass an explicit --project (which
+	// always wins — e.g. targeting another worktree's stack).
+	if opts.Project == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		opts.Project = stack.ProjectName(wd)
+	}
 	opts = exec.Resolve(opts, cfg)
 	if opts.Store == "" {
 		fmt.Fprintln(stderr, "error: no store resolved; pass --store")

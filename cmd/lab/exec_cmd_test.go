@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
 	"spryker-lab/internal/exec"
+	"spryker-lab/internal/stack"
 )
 
 func TestRun_UnknownSubcommandStillFails(t *testing.T) {
@@ -91,6 +93,63 @@ func TestRun_ConsolePlainCommand_SkipsFreshnessFollowUp(t *testing.T) {
 	}
 	if len(calls) != 1 {
 		t.Fatalf("expected exactly 1 call (no freshness follow-up) for a plain command, got %d: %v", len(calls), calls)
+	}
+}
+
+// TestRun_ExecDefaultProject_MatchesUpDerivation proves the smoke-found
+// defect stays fixed: a plain `lab exec` (no --project) must target the same
+// compose project `lab up` derives for this worktree (stack.ProjectName of
+// the cwd), not internal/exec's bare "lab" library fallback — otherwise it
+// dispatches to a project that was never brought up.
+func TestRun_ExecDefaultProject_MatchesUpDerivation(t *testing.T) {
+	prev := runExecPlan
+	t.Cleanup(func() { runExecPlan = prev })
+	var calls [][]string
+	runExecPlan = fakeExecPlanRunner(&calls)
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProject := stack.ProjectName(wd)
+
+	var out, errBuf bytes.Buffer
+	code := run([]string{"exec", "--store", "DE", "--", "php", "-v"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected exactly 1 call, got %d: %v", len(calls), calls)
+	}
+	got := strings.Join(calls[0], " ")
+	if !strings.Contains(got, "-p "+wantProject+" ") {
+		t.Errorf("call = %q, want project %s (matching `lab up`'s derivation)", got, wantProject)
+	}
+	if strings.Contains(got, "-p lab ") {
+		t.Errorf("call = %q, must not fall back to the bare library default \"lab\"", got)
+	}
+}
+
+// TestRun_ExecExplicitProject_Wins proves an explicit --project always
+// overrides the per-worktree derivation (e.g. targeting another worktree's
+// running stack).
+func TestRun_ExecExplicitProject_Wins(t *testing.T) {
+	prev := runExecPlan
+	t.Cleanup(func() { runExecPlan = prev })
+	var calls [][]string
+	runExecPlan = fakeExecPlanRunner(&calls)
+
+	var out, errBuf bytes.Buffer
+	code := run([]string{"exec", "--store", "DE", "--project", "custom", "--", "php", "-v"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected exactly 1 call, got %d: %v", len(calls), calls)
+	}
+	got := strings.Join(calls[0], " ")
+	if !strings.Contains(got, "-p custom ") {
+		t.Errorf("call = %q, want explicit --project \"custom\" to win", got)
 	}
 }
 
