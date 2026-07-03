@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"spryker-lab/internal/deploy"
 	"spryker-lab/internal/generate"
@@ -27,13 +28,29 @@ type execer func(name string, args ...string) error
 
 var runCmd execer = func(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// execOutputer runs an external command and returns its captured stdout
+// (stderr still goes to the terminal). It is the stdout-capturing sibling of
+// execer: every other command in this file only cares about success/failure,
+// but `trust` needs to pull the CA cert's PEM bytes out of a running
+// container, so this is a separate seam rather than a breaking change to
+// execer/runCmd — existing callers and their fakes are untouched. Like
+// runCmd, the package-level runCmdOutput variable is what tests swap out;
+// its default implementation is the only place that actually shells out.
+type execOutputer func(name string, args ...string) ([]byte, error)
+
+var runCmdOutput execOutputer = func(name string, args ...string) ([]byte, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Stderr = os.Stderr
+	return cmd.Output()
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down> --deploy <deploy.dev.yml> [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust> --deploy <deploy.dev.yml> [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -137,8 +154,46 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, "lab down: stack stopped (shared front-proxy left running)")
 		return 0
+	case "trust":
+		fs := flag.NewFlagSet("trust", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		out := fs.String("out", ".lab", "output directory")
+		install := fs.Bool("install", false, "actually run the (sudo) install command")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		pem, err := runCmdOutput("docker", stack.ExportCAArgs()...)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: export CA (is 'lab up' running?): %v\n", err)
+			return 1
+		}
+		certPath := filepath.Join(*out, "caddy-local-ca.crt")
+		if err := os.WriteFile(certPath, pem, 0o644); err != nil {
+			fmt.Fprintf(stderr, "error: write %s: %v\n", certPath, err)
+			return 1
+		}
+		installArgs, err := stack.TrustInstallArgs(certPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Exported local CA to %s\n", certPath)
+		fmt.Fprintf(stdout, "To trust it system-wide, run:\n  %s\n", strings.Join(installArgs, " "))
+		// Never sudo silently: the install command above is only executed on
+		// an explicit --install, and even then through the same execer used
+		// everywhere else so the sudo prompt still surfaces on the user's
+		// own terminal.
+		if *install {
+			fmt.Fprintln(stdout, "Running install (you will be prompted for sudo)...")
+			if err := runCmd(installArgs[0], installArgs[1:]...); err != nil {
+				fmt.Fprintf(stderr, "error: trust install: %v\n", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, "Local CA installed into the system trust store.")
+		}
+		return 0
 	default:
-		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up' or 'down'\n", args[0])
+		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down' or 'trust'\n", args[0])
 		return 2
 	}
 }

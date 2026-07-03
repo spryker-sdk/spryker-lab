@@ -271,6 +271,116 @@ func TestRun_Down_StackDownError_Propagates(t *testing.T) {
 	}
 }
 
+// fakeRunCmdOutput returns a stdout-capturing recorder for runCmdOutput: it
+// appends every invocation's full argv and returns the canned bytes, unless
+// the arg vector matches failMatch, in which case it errors instead.
+func fakeRunCmdOutput(calls *[][]string, out []byte, failMatch string) execOutputer {
+	return func(name string, args ...string) ([]byte, error) {
+		call := append([]string{name}, args...)
+		*calls = append(*calls, call)
+		if failMatch != "" && strings.Contains(strings.Join(call, " "), failMatch) {
+			return nil, fmt.Errorf("simulated failure for %v", call)
+		}
+		return out, nil
+	}
+}
+
+const fakeCAPEM = "-----BEGIN CERTIFICATE-----\nfakefakefake\n-----END CERTIFICATE-----\n"
+
+// TestRun_Trust_NoInstall_ExportsAndPrintsCommand_DoesNotExecute proves the
+// default (no --install) path: `lab trust` exports the CA to a file and
+// prints the install command for the user to run themselves, but never
+// executes it — no silent sudo, ever.
+func TestRun_Trust_NoInstall_ExportsAndPrintsCommand_DoesNotExecute(t *testing.T) {
+	prevOutput, prevRunCmd := runCmdOutput, runCmd
+	t.Cleanup(func() { runCmdOutput, runCmd = prevOutput, prevRunCmd })
+	var outputCalls, runCalls [][]string
+	runCmdOutput = fakeRunCmdOutput(&outputCalls, []byte(fakeCAPEM), "")
+	runCmd = fakeRunCmd(&runCalls, "")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"trust", "--out", tmp}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if len(outputCalls) != 1 || !strings.Contains(strings.Join(outputCalls[0], " "), "exec lab-front-proxy") {
+		t.Fatalf("expected exactly 1 CA-export invocation, got %v", outputCalls)
+	}
+	certPath := tmp + "/caddy-local-ca.crt"
+	got, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("expected exported cert at %s: %v", certPath, err)
+	}
+	if string(got) != fakeCAPEM {
+		t.Errorf("exported cert = %q, want %q", got, fakeCAPEM)
+	}
+	if len(runCalls) != 0 {
+		t.Errorf("expected no install command executed without --install, got %v", runCalls)
+	}
+	if !strings.Contains(out.String(), "Exported local CA to "+certPath) {
+		t.Errorf("expected export confirmation, got %q", out.String())
+	}
+	if !strings.Contains(out.String(), "To trust it system-wide, run:") {
+		t.Errorf("expected the install command to be printed, got %q", out.String())
+	}
+}
+
+// TestRun_Trust_Install_ExportsAndExecutesInstall proves the --install path:
+// the same export happens, and the install command is additionally executed
+// through the fake runner (never a real docker/security/sudo call).
+func TestRun_Trust_Install_ExportsAndExecutesInstall(t *testing.T) {
+	prevOutput, prevRunCmd := runCmdOutput, runCmd
+	t.Cleanup(func() { runCmdOutput, runCmd = prevOutput, prevRunCmd })
+	var outputCalls, runCalls [][]string
+	runCmdOutput = fakeRunCmdOutput(&outputCalls, []byte(fakeCAPEM), "")
+	runCmd = fakeRunCmd(&runCalls, "")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"trust", "--out", tmp, "--install"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if len(outputCalls) != 1 {
+		t.Fatalf("expected exactly 1 CA-export invocation, got %v", outputCalls)
+	}
+	if len(runCalls) != 1 {
+		t.Fatalf("expected exactly 1 install invocation with --install, got %v", runCalls)
+	}
+	certPath := tmp + "/caddy-local-ca.crt"
+	if !strings.Contains(strings.Join(runCalls[0], " "), certPath) {
+		t.Errorf("install call = %v, want it to reference %s", runCalls[0], certPath)
+	}
+	if !strings.Contains(out.String(), "installed") {
+		t.Errorf("expected an install confirmation, got %q", out.String())
+	}
+}
+
+// TestRun_Trust_ExportFails_Propagates proves a failed CA export (e.g. the
+// front-proxy isn't running) is reported and never falls through to
+// printing/running an install command.
+func TestRun_Trust_ExportFails_Propagates(t *testing.T) {
+	prevOutput, prevRunCmd := runCmdOutput, runCmd
+	t.Cleanup(func() { runCmdOutput, runCmd = prevOutput, prevRunCmd })
+	var outputCalls, runCalls [][]string
+	runCmdOutput = fakeRunCmdOutput(&outputCalls, nil, "exec lab-front-proxy")
+	runCmd = fakeRunCmd(&runCalls, "")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"trust", "--out", tmp}, &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit when CA export fails")
+	}
+	if !strings.Contains(errBuf.String(), "export CA") {
+		t.Errorf("expected an export CA error, got %q", errBuf.String())
+	}
+	if len(runCalls) != 0 {
+		t.Errorf("expected no install command attempted after a failed export, got %v", runCalls)
+	}
+}
+
 func TestRun_UnknownCommand_Fails(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"frobnicate"}, &out, &errBuf); code == 0 {

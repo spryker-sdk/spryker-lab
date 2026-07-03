@@ -6,8 +6,10 @@
 package stack
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -83,4 +85,34 @@ func FrontProxyDownArgs(caddyfilePath string) []string {
 // expected and must not fail the caller.
 func NetworkCreateArgs() []string {
 	return []string{"network", "create", SharedNetwork}
+}
+
+// ExportCAArgs returns the docker arg vector that prints the shared
+// front-proxy's local CA root cert (PEM, on stdout) so `lab trust` can
+// capture it without touching the proxy's persistent volume directly. Path
+// proven in the Phase-0 spike: the front-proxy's Caddy data volume stores
+// its local CA under /data/caddy/pki/authorities/local/root.crt.
+func ExportCAArgs() []string {
+	return []string{"exec", "lab-front-proxy", "cat", "/data/caddy/pki/authorities/local/root.crt"}
+}
+
+// TrustInstallArgs returns the OS-appropriate command (as an arg vector,
+// command first) to install certPath into the host's system trust store.
+// Both branches require root, so `lab trust` only ever prints this command
+// for the user to run, executing it itself solely on an explicit --install
+// flag — never silently, per the no-silent-privileged-changes boundary.
+func TrustInstallArgs(certPath string) ([]string, error) {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot",
+			"-k", "/Library/Keychains/System.keychain", certPath}, nil
+	case "linux":
+		// Two steps (copy into the trust-anchor directory, then rebuild the
+		// bundle), represented as a single shell -c so the caller still gets
+		// one arg vector to print/execute.
+		return []string{"sudo", "sh", "-c",
+			"cp " + certPath + " /usr/local/share/ca-certificates/lab-local-ca.crt && update-ca-certificates"}, nil
+	default:
+		return nil, fmt.Errorf("lab trust: unsupported OS %q; install %s into the system trust store manually", runtime.GOOS, certPath)
+	}
 }
