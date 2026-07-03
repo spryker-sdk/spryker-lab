@@ -31,7 +31,7 @@ logs="$(docker logs "$NAME" 2>&1 | tail -100)"
 echo "----- response head -----"; printf '%s\n' "$body" | head -40; echo "-------------------------"
 echo "----- app log tail -----";  printf '%s\n' "$logs" | tail -40; echo "-------------------------"
 
-docker rm -f "$NAME" >/dev/null
+docker rm -f "$NAME" >/dev/null || true
 
 # PASS only on a Spryker-SPECIFIC signature.
 if printf '%s' "$body" | grep -qiE 'Spryker Yves|FAIL WHALE' \

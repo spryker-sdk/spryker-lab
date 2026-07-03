@@ -3,7 +3,7 @@
 #   1. Toggles Xdebug from LAB_XDEBUG (on|off) into a php conf.d ini.
 #   2. Auto-detects the debug client host (host.docker.internal on macOS/Win;
 #      falls back to the default gateway on plain Linux) unless overridden.
-#   3. Renders the Caddyfile document root from LAB_ENTRYPOINT (Task 3).
+#   3. Renders the Caddyfile document root from LAB_ENTRYPOINT.
 #   4. exec's docker-php-entrypoint (which hands off to FrankenPHP) as PID 1.
 set -eu
 
@@ -25,6 +25,7 @@ fi
 
 case "$LAB_XDEBUG" in
     on|On|ON|1|true)
+        # start_with_request=yes by design: LAB_XDEBUG=on is an explicit opt-in, so every request debugs; per-request trigger semantics live on the CLI path (lab exec --xdebug).
         cat > "$XDEBUG_INI" <<EOF
 ; Managed by lab-entrypoint.sh (LAB_XDEBUG=on).
 zend_extension=xdebug

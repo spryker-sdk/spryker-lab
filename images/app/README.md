@@ -13,7 +13,7 @@ read-only at `/app`.
   `rootfs/etc/frankenphp/Caddyfile.tmpl` (this image's baked CMD loads exactly
   `/etc/frankenphp/Caddyfile` — mounting elsewhere is silently ignored).
 - The entrypoint (`/usr/local/bin/lab-entrypoint.sh`) chains to `docker-php-entrypoint`,
-  which then executes the inherited FrankenPHP CMD: `--config /etc/frankenphp/Caddyfile
+  which then executes the restated FrankenPHP CMD: `--config /etc/frankenphp/Caddyfile
   --adapter caddyfile`. This declaration is necessary because setting ENTRYPOINT resets
   the base CMD.
 - The document root is `/app/public/<LAB_ENTRYPOINT>`; adding a new entry-point

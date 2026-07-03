@@ -15,7 +15,7 @@ RUN install-php-extensions \
     ftp grpc
 
 # Dev/observability extensions compiled IN but left disabled by default. Xdebug
-# is toggled at run time by the entrypoint (Task 2); opentelemetry is present
+# is toggled at run time by the entrypoint; opentelemetry is present
 # for later use. Installed in a separate layer so their availability is explicit.
 RUN install-php-extensions xdebug opentelemetry
 
