@@ -2,9 +2,32 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"flag"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
+
+	"spryker-lab/internal/generate"
 )
+
+// TestMain stubs generate.ResolveImageDigest package-wide before any test in
+// this binary runs: TestRun_GenerateOK_ReportsPaths exercises `run(...)`
+// end-to-end through generate.Generate, which pins every compose image via
+// that var. Without this stub the test would shell out to a real docker
+// daemon (forbidden in `go test`) and fail on any host/CI runner missing the
+// exact images. A custom TestMain bypasses the testing package's automatic
+// flag parsing, so it must call flag.Parse itself.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	generate.ResolveImageDigest = func(ref string) (string, error) {
+		sum := sha256.Sum256([]byte(ref))
+		name, _, _ := strings.Cut(ref, ":")
+		return fmt.Sprintf("%s@sha256:%x", name, sum), nil
+	}
+	os.Exit(m.Run())
+}
 
 func TestRun_NoArgs_PrintsUsageAndFails(t *testing.T) {
 	var out, errBuf bytes.Buffer

@@ -1,6 +1,34 @@
 package generate
 
-import "testing"
+import (
+	"crypto/sha256"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+// fakeResolveImageDigest is a deterministic, docker-free stand-in for
+// dockerResolveImageDigest: it hashes ref itself, so golden files stay
+// stable without ever touching a real daemon.
+func fakeResolveImageDigest(ref string) (string, error) {
+	sum := sha256.Sum256([]byte(ref))
+	name, _, _ := strings.Cut(ref, ":")
+	return fmt.Sprintf("%s@sha256:%x", name, sum), nil
+}
+
+// TestMain installs the fake digest resolver package-wide before any test
+// runs, so no test in this package can ever shell out to a real docker
+// daemon (amendment 6's injectable-resolver requirement). Custom TestMain
+// bypasses the testing package's automatic flag parsing, so it must call
+// flag.Parse itself — compose_test.go/appenv_test.go's `-update` flag
+// depends on it.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	ResolveImageDigest = fakeResolveImageDigest
+	os.Exit(m.Run())
+}
 
 func TestDatabaseImage(t *testing.T) {
 	cases := []struct {
@@ -27,6 +55,46 @@ func TestDatabaseImage(t *testing.T) {
 			t.Errorf("DatabaseImage(%q,%q) = %q, want %q", c.engine, c.version, got, c.want)
 		}
 	}
+}
+
+// TestParseDigestInspectOutput exercises the pure parsing/fallback logic
+// dockerResolveImageDigest delegates to, without shelling out to docker.
+func TestParseDigestInspectOutput(t *testing.T) {
+	t.Run("prefers first RepoDigest", func(t *testing.T) {
+		out := `["mariadb@sha256:aaaa","mariadb@sha256:bbbb"]|sha256:cccc`
+		got, err := parseDigestInspectOutput("mariadb:11.8", out)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if want := "mariadb@sha256:aaaa"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("falls back to image Id when RepoDigests empty", func(t *testing.T) {
+		out := `[]|sha256:dddd`
+		got, err := parseDigestInspectOutput("spryker-lab/app:local", out)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if want := "spryker-lab/app@sha256:dddd"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("errors when neither RepoDigests nor Id present", func(t *testing.T) {
+		if _, err := parseDigestInspectOutput("x:y", "[]|"); err == nil {
+			t.Error("expected error, got nil")
+		}
+	})
+	t.Run("errors on malformed inspect output", func(t *testing.T) {
+		if _, err := parseDigestInspectOutput("x:y", "not-the-expected-format"); err == nil {
+			t.Error("expected error, got nil")
+		}
+	})
+	t.Run("errors on malformed RepoDigests JSON", func(t *testing.T) {
+		if _, err := parseDigestInspectOutput("x:y", "not-json|sha256:dddd"); err == nil {
+			t.Error("expected error, got nil")
+		}
+	})
 }
 
 func TestPinnedImages(t *testing.T) {

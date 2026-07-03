@@ -41,7 +41,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "generated compose.yml, env/app.env, Caddyfile in %s\n", *out)
+		fmt.Fprintf(stdout, "generated compose.yml, env/app.env, env/spryker.env, Caddyfile, caddy/*.Caddyfile in %s\n", *out)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate'\n", args[0])

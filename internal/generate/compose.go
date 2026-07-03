@@ -25,13 +25,23 @@ type composeService struct {
 	Healthcheck *composeHealth    `yaml:"healthcheck,omitempty"`
 }
 
-type composeFile struct {
-	Services map[string]composeService `yaml:"services"`
+// composeNetwork is a top-level compose network declaration. The zero value
+// ({}) is a plain lab-private bridge network; External marks a network that
+// must already exist (created by `lab up`, not by compose) — used for the
+// shared "lab-shared" network the front-proxy routes over (amendment 2).
+type composeNetwork struct {
+	External bool `yaml:"external,omitempty"`
 }
 
-// Compose builds the backing-service sidecar stack from the deploy file. It does
-// NOT emit the app or cli containers or per-endpoint routing (Phase 1b/1c).
-func Compose(c *deploy.Config) ([]byte, error) {
+type composeFile struct {
+	Services map[string]composeService `yaml:"services"`
+	Networks map[string]composeNetwork `yaml:"networks,omitempty"`
+}
+
+// sidecarServices builds the backing-service sidecar map from the deploy
+// file (the Phase-1a body of Compose, factored out so Compose can merge in
+// AppServices before marshaling).
+func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
 	dbImage, err := DatabaseImage(c.Services.Database.Engine, c.Services.Database.Version)
 	if err != nil {
 		return nil, err
@@ -39,7 +49,7 @@ func Compose(c *deploy.Config) ([]byte, error) {
 	// The single region's DB block carries the app database name + creds.
 	db := c.PrimaryRegion().Services.Database
 
-	cf := composeFile{Services: map[string]composeService{
+	return map[string]composeService{
 		"database": {
 			Image: dbImage,
 			Environment: map[string]string{
@@ -75,6 +85,56 @@ func Compose(c *deploy.Config) ([]byte, error) {
 		"mail": {
 			Image: MailImage,
 		},
-	}}
+	}, nil
+}
+
+// pinImages resolves every service's Image field to a locally-pinned
+// "<ref>@sha256:..." reference via ResolveImageDigest (amendment 6) —
+// Generate() must never emit an unpinned, driftable image ref. Resolution is
+// memoized per unique ref, since AppImage is shared by every app + cli
+// service.
+func pinImages(services map[string]composeService) error {
+	cache := map[string]string{}
+	for name, svc := range services {
+		pinned, ok := cache[svc.Image]
+		if !ok {
+			var err error
+			pinned, err = ResolveImageDigest(svc.Image)
+			if err != nil {
+				return err
+			}
+			cache[svc.Image] = pinned
+		}
+		svc.Image = pinned
+		services[name] = svc
+	}
+	return nil
+}
+
+// Compose builds the full worktree compose file: the backing-service
+// sidecars merged with the per-endpoint app services + the cli service
+// (AppServices), every image pinned to a local digest, and the top-level
+// networks block declaring both the private "default" network and the
+// external "lab-shared" network the shared front-proxy routes over
+// (amendment 2). It does NOT emit the shared front-proxy's own stack
+// (ProxyCompose, Task 6).
+func Compose(c *deploy.Config) ([]byte, error) {
+	services, err := sidecarServices(c)
+	if err != nil {
+		return nil, err
+	}
+	for name, svc := range AppServices(c) {
+		services[name] = svc
+	}
+	if err := pinImages(services); err != nil {
+		return nil, err
+	}
+	cf := composeFile{
+		Services: services,
+		Networks: map[string]composeNetwork{
+			"default":    {},
+			"lab-shared": {External: true},
+		},
+	}
 	return yaml.Marshal(cf)
 }

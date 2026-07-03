@@ -8,7 +8,10 @@ import (
 	"spryker-lab/internal/deploy"
 )
 
-// Generate writes the compose file, the env file, and the Caddyfile into outDir.
+// Generate writes the full worktree stack into outDir: the merged
+// sidecar+app+cli compose file, the LAB_* reference env, the reconciled
+// SPRYKER_* env (with generate-if-absent app secrets, amendment 3), the
+// shared front-proxy Caddyfile, and one per-endpoint app Caddyfile.
 func Generate(c *deploy.Config, outDir string) error {
 	compose, err := Compose(c)
 	if err != nil {
@@ -17,13 +20,38 @@ func Generate(c *deploy.Config, outDir string) error {
 	if err := os.MkdirAll(filepath.Join(outDir, "env"), 0o755); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(filepath.Join(outDir, "caddy"), 0o755); err != nil {
+		return err
+	}
+
+	// env/spryker.env carries BOTH SprykerEnv's pure, golden-tested shared
+	// lines AND the per-worktree app secrets. EnsureAppSecrets must read the
+	// path BEFORE it's overwritten below, so a re-run of Generate() reuses
+	// (never rotates) secrets already persisted from a prior run.
+	sprykerEnvPath := filepath.Join(outDir, "env", "spryker.env")
+	secrets, err := EnsureAppSecrets(sprykerEnvPath)
+	if err != nil {
+		return fmt.Errorf("ensure app secrets: %w", err)
+	}
+	sprykerEnv := SprykerEnv(c) + secrets.Env()
+
 	writes := []struct {
 		path string
 		data []byte
 	}{
 		{filepath.Join(outDir, "compose.yml"), compose},
 		{filepath.Join(outDir, "env", "app.env"), []byte(Env(c))},
+		{sprykerEnvPath, []byte(sprykerEnv)},
 		{filepath.Join(outDir, "Caddyfile"), []byte(Caddyfile(c))},
+	}
+	for _, ep := range c.Endpoints() {
+		writes = append(writes, struct {
+			path string
+			data []byte
+		}{
+			filepath.Join(outDir, "caddy", serviceSlug(ep.Host)+".Caddyfile"),
+			[]byte(AppCaddyfile(ep)),
+		})
 	}
 	for _, w := range writes {
 		if err := os.WriteFile(w.path, w.data, 0o644); err != nil {
