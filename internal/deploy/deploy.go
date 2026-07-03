@@ -189,19 +189,13 @@ type Endpoint struct {
 // (e.g. "yves" carries both the real storefront and a "Configurator" demo
 // endpoint under an explicit, different entry-point override).
 //
-// yves/merchant-portal/glue/glue-storefront/glue-backend/zed are confirmed
-// against the real suite's public/ front-controller directories (Yves,
-// MerchantPortal, Glue, GlueStorefront, GlueBackend, BackendApi all exist
-// verbatim; `ls ~/www/suite/public`).
-//
-// backoffice ("Zed") and backend-gateway ("ZedGateway") are NOT yet confirmed
-// — the real public/ listing has separate "Backoffice" and "BackendGateway"
-// directories instead. Routing (Task 4) keys only on hostname, so this wrong
-// guess does not break `lab up`; it would only misdirect
-// `root * /app/public/<EntryPoint>` for these two apps. Left as-is here
-// per the plan's own deferral: Task 4 Step 5 re-verifies against
-// `ls ~/www/suite/public` and fixes this function (re-running this test with
-// updated expectations) before the Caddyfile generator relies on it.
+// yves/merchant-portal/backoffice/backend-gateway/glue/glue-storefront/
+// glue-backend/zed are all confirmed against the real suite's public/
+// front-controller directories (Yves, MerchantPortal, Backoffice,
+// BackendGateway, Glue, GlueStorefront, GlueBackend, BackendApi all exist
+// verbatim; `ls ~/www/suite/public`) and cross-checked against
+// deploy.web.yml's own `entry-point: Backoffice` / `entry-point:
+// BackendGateway` overrides for the equivalent applications.
 func EntryPointForApplication(app string) string {
 	switch app {
 	case "yves":
@@ -209,9 +203,9 @@ func EntryPointForApplication(app string) string {
 	case "merchant-portal":
 		return "MerchantPortal"
 	case "backoffice":
-		return "Zed" // NOT verified — see doc comment above; real dir is "Backoffice".
+		return "Backoffice"
 	case "backend-gateway":
-		return "ZedGateway" // NOT verified — see doc comment above; real dir is "BackendGateway".
+		return "BackendGateway"
 	case "glue":
 		return "Glue"
 	case "glue-storefront":

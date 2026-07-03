@@ -2,4 +2,38 @@
 	local_certs
 }
 
-# Per-endpoint routes are generated in Phase 1c (hostname -> app container).
+backend-api.eu.spryker.local {
+	reverse_proxy app-backend-api-eu:80
+}
+
+backend-gateway.eu.spryker.local {
+	reverse_proxy app-backend-gateway-eu:80
+}
+
+backoffice.eu.spryker.local {
+	reverse_proxy app-backoffice-eu:80
+}
+
+date-time-configurator-example.spryker.local {
+	reverse_proxy app-date-time-configurator-example:80
+}
+
+glue-backend.eu.spryker.local {
+	reverse_proxy app-glue-backend-eu:80
+}
+
+glue-storefront.eu.spryker.local {
+	reverse_proxy app-glue-storefront-eu:80
+}
+
+glue.eu.spryker.local {
+	reverse_proxy app-glue-eu:80
+}
+
+mp.eu.spryker.local {
+	reverse_proxy app-mp-eu:80
+}
+
+yves.eu.spryker.local {
+	reverse_proxy app-yves-eu:80
+}

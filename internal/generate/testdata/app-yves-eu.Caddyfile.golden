@@ -1,0 +1,17 @@
+{
+	auto_https off
+	frankenphp
+}
+
+:80 {
+	handle /lab-health {
+		root * /app-health
+		file_server
+		header Content-Type text/plain
+	}
+
+	handle {
+		root * /app/public/Yves
+		php_server
+	}
+}

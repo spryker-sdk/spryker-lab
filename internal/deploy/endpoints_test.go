@@ -28,9 +28,11 @@ func TestEndpoints_FlattensAndSorts(t *testing.T) {
 	if e := byHost["yves.eu.spryker.local"]; e.Application != "yves" || e.EntryPoint != "Yves" || e.SessionNamespace != "2" {
 		t.Errorf("yves = %+v, want app=yves entry=Yves ns=2", e)
 	}
-	// backoffice: derived entry-point "Zed" (backoffice front controller is Zed), ns 3.
-	if e := byHost["backoffice.eu.spryker.local"]; e.Application != "backoffice" || e.EntryPoint != "Zed" || e.SessionNamespace != "3" {
-		t.Errorf("backoffice = %+v, want app=backoffice entry=Zed ns=3", e)
+	// backoffice: derived entry-point "Backoffice" (confirmed against
+	// ~/www/suite/public/Backoffice and deploy.web.yml's own
+	// `entry-point: Backoffice`), ns 3.
+	if e := byHost["backoffice.eu.spryker.local"]; e.Application != "backoffice" || e.EntryPoint != "Backoffice" || e.SessionNamespace != "3" {
+		t.Errorf("backoffice = %+v, want app=backoffice entry=Backoffice ns=3", e)
 	}
 	// merchant-portal: explicit MerchantPortal, ns 1.
 	if e := byHost["mp.eu.spryker.local"]; e.Application != "merchant-portal" || e.EntryPoint != "MerchantPortal" || e.SessionNamespace != "1" {
