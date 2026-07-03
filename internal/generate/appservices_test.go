@@ -121,7 +121,7 @@ func TestProxyCompose_ValidYAMLPinnedImage(t *testing.T) {
 			Container string   `yaml:"container_name"`
 		} `yaml:"services"`
 		Networks map[string]struct {
-			Name string `yaml:"name"`
+			External bool `yaml:"external"`
 		} `yaml:"networks"`
 		Volumes map[string]any `yaml:"volumes"`
 	}
@@ -147,8 +147,11 @@ func TestProxyCompose_ValidYAMLPinnedImage(t *testing.T) {
 	if _, ok := parsed.Volumes["caddy_data"]; !ok {
 		t.Errorf("proxy compose missing the persistent caddy_data volume:\n%s", got)
 	}
-	if net, ok := parsed.Networks["default"]; !ok || net.Name != "lab-shared" {
-		t.Errorf("proxy compose default network must be named lab-shared, got %+v", parsed.Networks)
+	if net, ok := parsed.Networks["lab-shared"]; !ok || !net.External {
+		t.Errorf("proxy compose lab-shared network must be external (owned by `lab up`'s pre-create, not compose), got %+v", parsed.Networks)
+	}
+	if len(fp.Networks) != 1 || fp.Networks[0] != "lab-shared" {
+		t.Errorf("front-proxy must join only the external lab-shared network, got %v", fp.Networks)
 	}
 }
 

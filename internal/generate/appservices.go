@@ -149,10 +149,10 @@ func ProxyCompose() (string, error) {
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
-    networks: [default]
+    networks: [lab-shared]
 networks:
-  default:
-    name: lab-shared
+  lab-shared:
+    external: true
 volumes:
   caddy_data:
 `, pinned), nil
