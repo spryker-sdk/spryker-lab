@@ -68,8 +68,14 @@ type RegionServices struct {
 	Search        Namespaced     `yaml:"search"`
 }
 
+// Store is a single store under a region (e.g. DE). The MVP is single-store;
+// the map lets a later multi-store slice carry per-store config without a
+// model change.
+type Store struct{}
+
 type Region struct {
-	Services RegionServices `yaml:"services"`
+	Services RegionServices   `yaml:"services"`
+	Stores   map[string]Store `yaml:"stores"`
 }
 
 type PHP struct {
@@ -132,20 +138,49 @@ func (c *Config) PrimaryRegion() Region {
 
 // DefaultStore returns the Spryker store key used for APPLICATION_STORE — the
 // legacy per-store identity some framework code paths still require even when
-// SPRYKER_DYNAMIC_STORE_MODE is on. This is intentionally NOT parsed from
-// deploy.dev.yml: the file has no region->store mapping and no "store"/"stores"
-// key anywhere (confirmed against the real ~/www/suite/deploy.dev.yml — the
-// EU region block carries no store data). The actual store keys live in the
-// suite's config/Shared/stores.php, independent of any region: "DE" is the
-// base template store there (AT and US both extend it), so it is the correct,
-// stable single default. In dynamic-store mode, config_default.php's
-// day-to-day namespace resolution already keys off SPRYKER_CURRENT_REGION, not
-// APPLICATION_STORE, so a fixed "DE" here does not disagree with that path —
-// it only satisfies the framework code that still expects a real store key.
-// Defined once here so the app services (this slice) and the cli service
+// SPRYKER_DYNAMIC_STORE_MODE is on.
+//
+// It is config-driven: the primary region (PrimaryRegion — deterministic,
+// lexicographically smallest region key) may declare a "stores" map, and if
+// it does, the first store key wins. "First" means the lexicographically
+// smallest key (sorted), never map/document order: a YAML mapping decoded
+// into a Go map carries no reliable iteration order, so sorting is the only
+// deterministic choice without hand-rolling an ordered YAML decode.
+//
+// Most deploy files declare no stores at all — the real
+// ~/www/suite/deploy.dev.yml's EU region carries no "stores" key whatsoever
+// (confirmed by reading it directly). In that case the region code is NOT a
+// usable fallback: "EU" is a region, not a store, and setting
+// APPLICATION_STORE=EU would regress the passing Phase 1c integration smoke.
+// Instead the fallback is the fixed string "DE": the suite's
+// config/Shared/stores.php names DE as the base store template that every
+// other store (AT, US) extends, so it is the correct, stable single default
+// regardless of which region is primary. In dynamic-store mode,
+// config_default.php's day-to-day namespace resolution already keys off
+// SPRYKER_CURRENT_REGION, not APPLICATION_STORE, so this fallback does not
+// disagree with that path — it only satisfies the framework code that still
+// expects a real store key.
+//
+// With zero regions (a Config{} built directly rather than via Parse, which
+// itself rejects zero regions) this returns "" — there is no region to be
+// primary and no sensible store to default to.
+//
+// Defined once here so the app services (Phase 1c) and the cli service
 // (Phase 1e) never disagree.
 func (c *Config) DefaultStore() string {
-	return "DE"
+	if len(c.Regions) == 0 {
+		return ""
+	}
+	region := c.PrimaryRegion()
+	if len(region.Stores) == 0 {
+		return "DE"
+	}
+	storeNames := make([]string, 0, len(region.Stores))
+	for name := range region.Stores {
+		storeNames = append(storeNames, name)
+	}
+	sort.Strings(storeNames)
+	return storeNames[0]
 }
 
 // --- Phase 1c: groups → endpoints ---
