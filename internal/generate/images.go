@@ -3,6 +3,8 @@ package generate
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -20,7 +22,11 @@ const (
 // ResolveImageDigest resolves ref (e.g. "mariadb:11.8") to a locally-pinned
 // "<name>@sha256:..." reference by consulting the local Docker daemon at
 // generate time (amendment 6) — Compose() calls this for every emitted
-// image so compose.yml never carries a hand-written, driftable tag.
+// image so compose.yml never carries a hand-written, driftable tag. Digest
+// pinning applies to registry-pulled images (the 1a sidecars, the front-proxy):
+// a locally-built image that was never pushed/pulled (e.g. AppImage) has no
+// registry digest to pin to and is returned unchanged — see
+// parseDigestInspectOutput.
 //
 // Tests MUST override this package variable with a stub; it must never be
 // exercised by `go test` against a real daemon (see images_test.go's
@@ -30,23 +36,37 @@ var ResolveImageDigest = dockerResolveImageDigest
 // dockerResolveImageDigest shells out to `docker image inspect` and extracts
 // the pinned reference via parseDigestInspectOutput. It returns a clear,
 // ref-naming error if the image isn't present in the local daemon at all —
-// Generate() must fail loudly rather than silently emit an unpinned ref.
+// Generate() must fail loudly rather than silently emit an unpinned ref. When
+// the image exists locally but was never pushed/pulled (no RepoDigests), it
+// does not error: it emits the plain ref and warns on stderr (see
+// parseDigestInspectOutput).
 func dockerResolveImageDigest(ref string) (string, error) {
 	out, err := exec.Command("docker", "image", "inspect", ref, "--format", "{{json .RepoDigests}}|{{.Id}}").Output()
 	if err != nil {
 		return "", fmt.Errorf("resolve digest for image %q: not found in local docker daemon (docker pull/build it first): %w", ref, err)
 	}
-	return parseDigestInspectOutput(ref, string(out))
+	return parseDigestInspectOutput(ref, string(out), os.Stderr)
 }
 
 // parseDigestInspectOutput extracts the pinned "<name>@sha256:..." reference
 // from `docker image inspect --format '{{json .RepoDigests}}|{{.Id}}'`
-// output. It prefers the first registry RepoDigest (portable across
-// machines that pulled the same tag); if RepoDigests is empty — a locally
-// built image that was never pushed/pulled, e.g. AppImage — it falls back to
-// the image's own content ID, which is still content-addressed: rebuilding
-// the image changes the pin and forces regeneration.
-func parseDigestInspectOutput(ref, out string) (string, error) {
+// output, for images resolved from a registry (amendment 6's sidecars and
+// the front-proxy) — it prefers the first RepoDigest so the pin is portable
+// across machines that pulled the same tag.
+//
+// A locally-built image that was never pushed/pulled (e.g. AppImage) has no
+// RepoDigests. It is NOT safe to fall back to the image's own content .Id
+// here: `docker compose` resolves a "name@sha256:..." reference only against
+// RepoDigests (registry manifest digests), never against .Id, so emitting
+// "name@sha256:<Id>" produces a reference the local daemon cannot resolve —
+// `docker compose up` then tries to pull it from a registry that has never
+// heard of the image and fails ("pull access denied ... repository does not
+// exist"). A local-only image is inherently tag-addressed, not
+// digest-addressable, in compose. So for that case this returns ref
+// unchanged and writes a warning to warn instead of pinning. (Content-locking
+// a local-only image by its .Id is a real, separate need — the 1d manifest
+// can do that outside of compose's image field — but is out of scope here.)
+func parseDigestInspectOutput(ref, out string, warn io.Writer) (string, error) {
 	line := strings.TrimSpace(out)
 	repoJSON, id, ok := strings.Cut(line, "|")
 	if !ok {
@@ -63,8 +83,8 @@ func parseDigestInspectOutput(ref, out string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("resolve digest for image %q: no RepoDigests and no image Id", ref)
 	}
-	name, _, _ := strings.Cut(ref, ":")
-	return name + "@" + id, nil
+	fmt.Fprintf(warn, "warning: image %s has no registry digest (never pushed); emitting unpinned local tag\n", ref)
+	return ref, nil
 }
 
 // DatabaseImage maps the deploy file's database engine/version to a pinned image.

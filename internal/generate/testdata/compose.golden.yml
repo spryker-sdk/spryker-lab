@@ -1,6 +1,6 @@
 services:
     app-backend-api-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: BackendApi
             APPLICATION_ENV: docker.dev
@@ -78,7 +78,7 @@ services:
             timeout: 3s
             retries: 12
     app-backend-gateway-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: BackendGateway
             APPLICATION_ENV: docker.dev
@@ -156,7 +156,7 @@ services:
             timeout: 3s
             retries: 12
     app-backoffice-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: Backoffice
             APPLICATION_ENV: docker.dev
@@ -234,7 +234,7 @@ services:
             timeout: 3s
             retries: 12
     app-date-time-configurator-example:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: Configurator
             APPLICATION_ENV: docker.dev
@@ -312,7 +312,7 @@ services:
             timeout: 3s
             retries: 12
     app-glue-backend-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: GlueBackend
             APPLICATION_ENV: docker.dev
@@ -390,7 +390,7 @@ services:
             timeout: 3s
             retries: 12
     app-glue-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: Glue
             APPLICATION_ENV: docker.dev
@@ -468,7 +468,7 @@ services:
             timeout: 3s
             retries: 12
     app-glue-storefront-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: GlueStorefront
             APPLICATION_ENV: docker.dev
@@ -546,7 +546,7 @@ services:
             timeout: 3s
             retries: 12
     app-mp-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: MerchantPortal
             APPLICATION_ENV: docker.dev
@@ -624,7 +624,7 @@ services:
             timeout: 3s
             retries: 12
     app-yves-eu:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         environment:
             APPLICATION: Yves
             APPLICATION_ENV: docker.dev
@@ -704,7 +704,7 @@ services:
     broker:
         image: cloudamqp/lavinmq@sha256:df8b6044386825478bcf20ddc0497939f91b0a2f3f0c196e40092848b1527051
     cli:
-        image: spryker-lab/app@sha256:74186b19e24e5a1ad950ffc9061cc0ea68255841de020fe5dbb9ed38a0341ce8
+        image: spryker-lab/app:local
         command:
             - sleep
             - infinity

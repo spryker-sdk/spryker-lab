@@ -84,7 +84,10 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		t.Errorf("compose missing networks.lab-shared")
 	}
 
-	// Every image in the emitted compose file must be pinned (amendment 6).
+	// Every registry-backed image in the emitted compose file must be pinned
+	// (amendment 6). AppImage (app-* + cli) is a local-only, never-pushed
+	// image: it has no registry digest to pin to, so it's expected to carry
+	// the plain tag unchanged (see images.go's parseDigestInspectOutput).
 	var svcOut struct {
 		Services map[string]struct {
 			Image string `yaml:"image"`
@@ -94,6 +97,12 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		t.Fatalf("re-parse compose: %v", err)
 	}
 	for name, svc := range svcOut.Services {
+		if name == "cli" || strings.HasPrefix(name, "app-") {
+			if svc.Image != AppImage {
+				t.Errorf("service %q image %q, want plain %q (local-only image)", name, svc.Image, AppImage)
+			}
+			continue
+		}
 		if !strings.Contains(svc.Image, "@sha256:") {
 			t.Errorf("service %q image %q is not digest-pinned", name, svc.Image)
 		}
