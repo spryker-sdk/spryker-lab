@@ -106,6 +106,13 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		// entry-point: it never joins lab-shared (amendment 4).
 		Networks: []string{"default"},
 		Restart:  "unless-stopped",
+		// cli just sleeps forever — there is no web server inside it for
+		// anything to probe. Without this, it inherits AppImage's baked
+		// HEALTHCHECK (curl against :80/lab-health), which can never pass
+		// here and wedges `docker compose up --wait` forever (smoke
+		// finding, Task 8). `test: ["NONE"]` is compose-spec's documented
+		// equivalent of `healthcheck: {disable: true}`.
+		Healthcheck: &composeHealth{Test: []string{"NONE"}},
 	}
 	return out
 }

@@ -40,6 +40,13 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if len(cli.Networks) != 1 || cli.Networks[0] != "default" {
 		t.Errorf("cli networks = %v, want [default]", cli.Networks)
 	}
+	// The cli service has nothing listening on :80 to probe, so it must not
+	// inherit AppImage's baked web healthcheck (smoke finding, Task 8):
+	// without this, `docker compose up --wait` hangs forever waiting for an
+	// unprobeable check to go healthy.
+	if cli.Healthcheck == nil || strings.Join(cli.Healthcheck.Test, " ") != "NONE" {
+		t.Errorf("cli healthcheck = %+v, want disabled (test: [NONE])", cli.Healthcheck)
+	}
 	yves, ok := svcs["app-yves-eu"]
 	if !ok {
 		t.Fatalf("app-yves-eu missing: %v", keys(svcs))
