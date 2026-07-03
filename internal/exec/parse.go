@@ -15,7 +15,8 @@ const (
 )
 
 // ParseArgs turns the raw arguments of one subcommand into Options. Shared flags
-// (--store/--env|-e/--project/--out/-i|--interactive/--xdebug) are consumed
+// (--store/--env|-e/--project/--out/--xdebug, plus -i|--interactive on exec/cli
+// only) are consumed
 // until the first non-flag token or an explicit "--"; everything after is the
 // binary + its args, passed through verbatim (so the target binary's own flags
 // are never eaten). A leading-dash token that isn't a recognised shared flag is
@@ -33,7 +34,7 @@ func ParseArgs(kind Kind, args []string) (Options, error) {
 		if !strings.HasPrefix(a, "-") {
 			break // first non-flag token → start of the command
 		}
-		consumed, err := parseSharedFlag(&o, a, args, &i)
+		consumed, err := parseSharedFlag(kind, &o, a, args, &i)
 		if err != nil {
 			return o, err
 		}
@@ -76,8 +77,9 @@ func ParseArgs(kind Kind, args []string) (Options, error) {
 
 // parseSharedFlag consumes one shared flag at args[*i]; returns false (without
 // advancing) if a is not a recognised shared flag (a value flag advances *i by 2,
-// a bool flag by 1).
-func parseSharedFlag(o *Options, a string, args []string, i *int) (bool, error) {
+// a bool flag by 1). kind gates the flags that are not shared by all four
+// subcommands (-i/--interactive).
+func parseSharedFlag(kind Kind, o *Options, a string, args []string, i *int) (bool, error) {
 	valueOf := func(name string) (string, error) {
 		if *i+1 >= len(args) {
 			return "", fmt.Errorf("flag %s needs a value", name)
@@ -112,6 +114,13 @@ func parseSharedFlag(o *Options, a string, args []string, i *int) (bool, error) 
 		}
 		o.OutDir = v
 	case "-i", "--interactive":
+		// Only `lab cli` and `lab exec -i` may allocate a TTY; console/testing
+		// are always non-interactive so they can never reopen the docker-exec
+		// stall-without-TTY trap. On cli the flag is a redundant no-op (cli is
+		// already forced interactive) — accepted silently for muscle memory.
+		if kind == KindConsole || kind == KindTesting {
+			return false, fmt.Errorf("flag %s is not supported for %s (always non-interactive)", a, kindName(kind))
+		}
 		o.Interactive = true
 		*i++
 	case "--xdebug":

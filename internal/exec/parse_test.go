@@ -125,6 +125,54 @@ func TestParseArgs_Console_XDebugFlagHarmless(t *testing.T) {
 	}
 }
 
+// --- -i/--interactive is exec/cli-only: console/testing are ALWAYS non-interactive ---
+
+func TestParseArgs_Console_InteractiveFlag_Errors(t *testing.T) {
+	_, err := ParseArgs(KindConsole, []string{"-i", "transfer:generate"})
+	if err == nil {
+		t.Fatal("console must reject -i (always non-interactive)")
+	}
+	if !strings.Contains(err.Error(), "-i") || !strings.Contains(err.Error(), "console") {
+		t.Errorf("error %q must name the flag and the subcommand", err.Error())
+	}
+}
+
+func TestParseArgs_Testing_InteractiveFlag_Errors(t *testing.T) {
+	_, err := ParseArgs(KindTesting, []string{"--interactive", "codecept", "run"})
+	if err == nil {
+		t.Fatal("testing must reject --interactive (always non-interactive)")
+	}
+	if !strings.Contains(err.Error(), "--interactive") || !strings.Contains(err.Error(), "testing") {
+		t.Errorf("error %q must name the flag and the subcommand", err.Error())
+	}
+}
+
+func TestParseArgs_Cli_InteractiveFlag_RedundantNoError(t *testing.T) {
+	o, err := ParseArgs(KindCli, []string{"-i"})
+	if err != nil {
+		t.Fatalf("cli must accept a redundant -i silently: %v", err)
+	}
+	if !o.Interactive {
+		t.Error("cli must stay interactive")
+	}
+	if o.Bin != "bash" {
+		t.Errorf("cli default Bin = %q, want bash", o.Bin)
+	}
+}
+
+func TestParseArgs_Exec_InteractiveFlag_Works(t *testing.T) {
+	o, err := ParseArgs(KindExec, []string{"-i", "--", "bash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !o.Interactive {
+		t.Error("exec -i must set Interactive=true")
+	}
+	if o.Bin != "bash" {
+		t.Errorf("Bin = %q, want bash", o.Bin)
+	}
+}
+
 // --- Unknown flags must error, never be silently swallowed or treated as Bin ---
 
 func TestParseArgs_UnknownFlag_Errors(t *testing.T) {
