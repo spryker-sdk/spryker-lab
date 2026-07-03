@@ -50,6 +50,8 @@ overridden by their amendments sections.**
 - **1b healthcheck** is a static `/lab-health` Caddy route (datastore-independent) so health ≠ Spryker-bootstrap state.
 - **Scheduler crontab derivation** from `config/Zed/cronjobs` + local-jobs allowlist — 1f.
 - **Spike G** (pre-Phase-2): FrankenPHP per-site `env` on `php_server` may collapse the per-app process fan-out.
+- **`SPRYKER_YVES_HOST_EU`** currently reconciles to the compose-internal slug per the 1c amendment, but its only suite consumers (sitemap + availability-notification URL mappings in `config_default.php`) need a browser-reachable host — 1d must introduce/emit a public-facing value for it before seeded flows exercise those features.
+- **`SPRYKER_CODE_BUCKET`** / **`SPRYKER_SERVED_HOST`** are Lab-invented names with no suite consumer (the real constant is `APPLICATION_CODE_BUCKET`, and code-bucket handling is currently inert) — reconcile the naming before 1e/1f consume them.
 
 ## Execution note
 

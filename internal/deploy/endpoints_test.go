@@ -28,6 +28,11 @@ func TestEndpoints_FlattensAndSorts(t *testing.T) {
 	if e := byHost["yves.eu.spryker.local"]; e.Application != "yves" || e.EntryPoint != "Yves" || e.SessionNamespace != "2" {
 		t.Errorf("yves = %+v, want app=yves entry=Yves ns=2", e)
 	}
+	// yves: Region drives SPRYKER_CODE_BUCKET — must resolve (either the
+	// endpoint's own explicit region or the group's fallback), never empty.
+	if e := byHost["yves.eu.spryker.local"]; e.Region != "EU" {
+		t.Errorf("yves.Region = %q, want EU", e.Region)
+	}
 	// backoffice: derived entry-point "Backoffice" (confirmed against
 	// ~/www/suite/public/Backoffice and deploy.web.yml's own
 	// `entry-point: Backoffice`), ns 3.

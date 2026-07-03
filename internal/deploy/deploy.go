@@ -244,6 +244,6 @@ func (c *Config) Endpoints() []Endpoint {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
 }

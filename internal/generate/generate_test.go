@@ -110,7 +110,8 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 
 	// env/spryker.env must carry both the reconciled shared env AND the
 	// generated app secrets (controller-mandated merge).
-	envBytes, err := os.ReadFile(filepath.Join(out, "env", "spryker.env"))
+	sprykerEnvPath := filepath.Join(out, "env", "spryker.env")
+	envBytes, err := os.ReadFile(sprykerEnvPath)
 	if err != nil {
 		t.Fatalf("read spryker.env: %v", err)
 	}
@@ -119,6 +120,17 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		if !strings.Contains(env, want) {
 			t.Errorf("spryker.env missing %q", want)
 		}
+	}
+
+	// env/spryker.env carries generated crypto secrets + DB creds, so it must
+	// be written with a tighter mode than the other, non-sensitive emitted
+	// files (world-readable is too loose even for a dev tool).
+	info, err := os.Stat(sprykerEnvPath)
+	if err != nil {
+		t.Fatalf("stat spryker.env: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("spryker.env mode = %o, want 0600", got)
 	}
 }
 

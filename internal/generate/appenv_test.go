@@ -195,3 +195,56 @@ func TestEnsureAppSecrets_ReusesMixedFile(t *testing.T) {
 		t.Errorf("EnsureAppSecrets = %+v, want %+v", s, want)
 	}
 }
+
+// TestEnsureAppSecrets_RegeneratesAllOnPartialFile covers the all-or-nothing
+// half of parseAppSecrets' contract: a file carrying only SOME of the five
+// secretKeys (e.g. hand-edited, or truncated by an interrupted write) must
+// not be treated as reusable — ALL five are regenerated fresh, never a mix of
+// old + new values. The result must also parse back and persist like any
+// other freshly generated set (mirrors
+// TestEnsureAppSecrets_StableAcrossRepeatedCalls).
+func TestEnsureAppSecrets_RegeneratesAllOnPartialFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "spryker.env")
+	content := strings.Join([]string{
+		"APPLICATION_ENV=docker.dev",
+		"SPRYKER_ZED_REQUEST_TOKEN=tok123",
+		"SPRYKER_CUSTOMER_REMEMBER_ME_SECRET=rem123",
+		// URI signer key, encryption key, and IV are deliberately missing.
+		"SPRYKER_DB_HOST=database",
+		"",
+	}, "\n")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := EnsureAppSecrets(path)
+	if err != nil {
+		t.Fatalf("EnsureAppSecrets: %v", err)
+	}
+	if s.ZedRequestToken == "tok123" || s.CustomerRememberMeSecret == "rem123" {
+		t.Errorf("EnsureAppSecrets reused partial values instead of regenerating all five: %+v", s)
+	}
+	for name, v := range map[string]string{
+		"ZedRequestToken":            s.ZedRequestToken,
+		"CustomerRememberMeSecret":   s.CustomerRememberMeSecret,
+		"URISignerSecretKey":         s.URISignerSecretKey,
+		"ConfigurationEncryptionKey": s.ConfigurationEncryptionKey,
+		"ConfigurationEncryptionIV":  s.ConfigurationEncryptionIV,
+	} {
+		if v == "" {
+			t.Errorf("%s is empty, want a freshly generated dev value", name)
+		}
+	}
+
+	// The regenerated set must parse/persist like any other: write it out and
+	// read it back to confirm round-trip stability.
+	if err := os.WriteFile(path, []byte(s.Env()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reread, err := EnsureAppSecrets(path)
+	if err != nil {
+		t.Fatalf("EnsureAppSecrets (reread): %v", err)
+	}
+	if reread != s {
+		t.Errorf("EnsureAppSecrets did not round-trip after persisting regenerated set:\nwant: %+v\ngot:  %+v", s, reread)
+	}
+}

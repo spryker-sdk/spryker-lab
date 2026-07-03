@@ -44,24 +44,29 @@ func Generate(c *deploy.Config, outDir string) error {
 	writes := []struct {
 		path string
 		data []byte
+		mode os.FileMode
 	}{
-		{filepath.Join(outDir, "compose.yml"), compose},
-		{filepath.Join(outDir, "env", "app.env"), []byte(Env(c))},
-		{sprykerEnvPath, []byte(sprykerEnv)},
-		{filepath.Join(outDir, "Caddyfile"), []byte(Caddyfile(c))},
-		{filepath.Join(outDir, "proxy.compose.yml"), []byte(proxyCompose)},
+		{filepath.Join(outDir, "compose.yml"), compose, 0o644},
+		{filepath.Join(outDir, "env", "app.env"), []byte(Env(c)), 0o644},
+		// env/spryker.env carries generated crypto secrets + DB creds, so it
+		// gets a tighter mode than the other, non-sensitive emitted files.
+		{sprykerEnvPath, []byte(sprykerEnv), 0o600},
+		{filepath.Join(outDir, "Caddyfile"), []byte(Caddyfile(c)), 0o644},
+		{filepath.Join(outDir, "proxy.compose.yml"), []byte(proxyCompose), 0o644},
 	}
 	for _, ep := range c.Endpoints() {
 		writes = append(writes, struct {
 			path string
 			data []byte
+			mode os.FileMode
 		}{
 			filepath.Join(outDir, "caddy", serviceSlug(ep.Host)+".Caddyfile"),
 			[]byte(AppCaddyfile(ep)),
+			0o644,
 		})
 	}
 	for _, w := range writes {
-		if err := os.WriteFile(w.path, w.data, 0o644); err != nil {
+		if err := os.WriteFile(w.path, w.data, w.mode); err != nil {
 			return fmt.Errorf("write %s: %w", w.path, err)
 		}
 	}
