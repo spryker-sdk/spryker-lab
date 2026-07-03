@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 
 	"spryker-lab/internal/deploy"
+	"spryker-lab/internal/exec"
 	"spryker-lab/internal/generate"
 	"spryker-lab/internal/stack"
 )
@@ -27,7 +28,7 @@ func main() {
 type execer func(name string, args ...string) error
 
 var runCmd execer = func(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := osexec.Command(name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
@@ -43,14 +44,28 @@ var runCmd execer = func(name string, args ...string) error {
 type execOutputer func(name string, args ...string) ([]byte, error)
 
 var runCmdOutput execOutputer = func(name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
+	cmd := osexec.Command(name, args...)
 	cmd.Stderr = os.Stderr
 	return cmd.Output()
 }
 
+// execPlanRunner runs one exec.ExecPlan (a fully-built `docker compose exec`
+// invocation for the cli service) and returns the child's exit code. It is
+// the exec-family's own injectable seam, parallel to runCmd/runCmdOutput
+// above: the default implementation delegates to exec.Runner, which is the
+// only place that actually shells out to Docker for exec/console/cli/testing
+// and their post-codegen freshness follow-ups. Tests swap this var to record
+// the exact plans dispatched (including whether the freshness fan-out fired)
+// without ever touching Docker.
+type execPlanRunner func(stdin io.Reader, stdout, stderr io.Writer, p exec.ExecPlan, interactive bool) int
+
+var runExecPlan execPlanRunner = func(stdin io.Reader, stdout, stderr io.Writer, p exec.ExecPlan, interactive bool) int {
+	return exec.NewRunner(stdin, stdout, stderr).Run(p, interactive)
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust> --deploy <deploy.dev.yml> [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing> --deploy <deploy.dev.yml> [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -192,8 +207,136 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Local CA installed into the system trust store.")
 		}
 		return 0
+	case "exec":
+		return runExecLike(exec.KindExec, args[1:], os.Stdin, stdout, stderr)
+	case "console":
+		return runExecLike(exec.KindConsole, args[1:], os.Stdin, stdout, stderr)
+	case "cli":
+		return runExecLike(exec.KindCli, args[1:], os.Stdin, stdout, stderr)
+	case "testing":
+		return runExecLike(exec.KindTesting, args[1:], os.Stdin, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down' or 'trust'\n", args[0])
+		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli' or 'testing'\n", args[0])
 		return 2
 	}
+}
+
+// extractDeployFlag pulls an optional "--deploy PATH" pair out of the
+// exec-family subcommands' leading flags before the rest is handed to
+// exec.ParseArgs, which owns only its own shared flags (--store/--env/
+// --project/--out/--xdebug/-i) and would otherwise reject --deploy as
+// unrecognised. It mirrors ParseArgs' own scanning rule so the two stay in
+// sync: flags are only recognised up to the first "--" or the first
+// non-flag token, after which everything (including a literal "--deploy" the
+// user meant for the target binary) is passed through untouched.
+//
+// deployValueFlags names ParseArgs' own shared flags that consume the
+// following token as a value (--store/--env/-e/--project/--out), so this
+// scan can skip over their values without mistaking one for the start of the
+// command. Boolean shared flags (-i/--interactive/--xdebug) need no entry
+// here since they never shift a following token.
+var deployValueFlags = map[string]bool{"--store": true, "--env": true, "-e": true, "--project": true, "--out": true}
+
+func extractDeployFlag(args []string) (deployPath string, rest []string, err error) {
+	rest = make([]string, 0, len(args))
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" || !strings.HasPrefix(a, "-") {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if a == "--deploy" {
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("flag --deploy needs a value")
+			}
+			deployPath = args[i+1]
+			i += 2
+			continue
+		}
+		rest = append(rest, a)
+		i++
+		if deployValueFlags[a] && i < len(args) {
+			// Carry the value straight through for ParseArgs to consume;
+			// a missing value here is left for ParseArgs' own "needs a
+			// value" error rather than duplicated.
+			rest = append(rest, args[i])
+			i++
+		}
+	}
+	return deployPath, rest, nil
+}
+
+// defaultDeployPath is the deploy.dev.yml consulted for the default store
+// when the caller passes no --deploy: $SUITE_DIR/deploy.dev.yml, falling
+// back to ~/www/suite/deploy.dev.yml — the same suite checkout every other
+// Lab command (generate/up) assumes.
+func defaultDeployPath() string {
+	suiteDir := os.Getenv("SUITE_DIR")
+	if suiteDir == "" {
+		suiteDir = filepath.Join(os.Getenv("HOME"), "www", "suite")
+	}
+	return filepath.Join(suiteDir, "deploy.dev.yml")
+}
+
+// runExecLike parses one of the exec-family subcommands, resolves store/env
+// context from the deploy file, runs the command in the cli service, and —
+// for code-regenerating commands that exit 0 — runs the freshness follow-ups
+// (Task 6) so the serving stack never keeps stale generated code. A missing
+// or unreadable deploy file is only fatal when the caller also didn't pass
+// --store: an explicit --store lets exec/console/cli/testing run against a
+// worktree with no deploy.dev.yml at all.
+func runExecLike(kind exec.Kind, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	deployPath, rest, err := extractDeployFlag(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+	if deployPath == "" {
+		deployPath = defaultDeployPath()
+	}
+
+	opts, err := exec.ParseArgs(kind, rest)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+
+	cfg, perr := deploy.Parse(deployPath)
+	if perr != nil {
+		cfg = nil
+		if opts.Store == "" {
+			fmt.Fprintf(stderr, "error: no --store given and could not read deploy file %s (%v); pass --store\n", deployPath, perr)
+			return 2
+		}
+	}
+	opts = exec.Resolve(opts, cfg)
+	if opts.Store == "" {
+		fmt.Fprintln(stderr, "error: no store resolved; pass --store")
+		return 2
+	}
+
+	code := runExecPlan(stdin, stdout, stderr, exec.Plan(opts), opts.Interactive)
+	if code != 0 {
+		return code
+	}
+
+	// Codegen freshness: only after a successful code-regenerating command,
+	// and only when a real deploy config is available to enumerate the app
+	// services to reload — staleness protection is belt-and-braces here (the
+	// reliable layer is the app image's own opcache revalidation), so a
+	// missing cfg just skips it with a loud warning rather than failing the
+	// (already successful) primary command.
+	if exec.RegeneratesCode(opts.Bin, opts.Args) {
+		if cfg == nil {
+			fmt.Fprintln(stderr, "warning: no deploy file resolved; skipping post-codegen freshness follow-up")
+			return 0
+		}
+		for _, p := range exec.FreshnessPlans(opts, generate.AppServiceNames(cfg)) {
+			if c := runExecPlan(stdin, stdout, stderr, p, false); c != 0 {
+				fmt.Fprintf(stderr, "warning: post-codegen freshness step exited %d\n", c)
+			}
+		}
+	}
+	return 0
 }
