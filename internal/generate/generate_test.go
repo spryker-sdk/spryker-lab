@@ -53,7 +53,7 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	for _, rel := range []string{
-		"compose.yml", "Caddyfile", "env/app.env", "env/spryker.env",
+		"compose.yml", "Caddyfile", "env/app.env", "env/spryker.env", "proxy.compose.yml",
 		"caddy/app-yves-eu.Caddyfile", "caddy/app-backend-api-eu.Caddyfile",
 	} {
 		if _, err := os.Stat(filepath.Join(out, rel)); err != nil {

@@ -11,11 +11,17 @@ import (
 // Generate writes the full worktree stack into outDir: the merged
 // sidecar+app+cli compose file, the LAB_* reference env, the reconciled
 // SPRYKER_* env (with generate-if-absent app secrets, amendment 3), the
-// shared front-proxy Caddyfile, and one per-endpoint app Caddyfile.
+// shared front-proxy Caddyfile, one per-endpoint app Caddyfile, and the
+// shared front-proxy's own compose file (proxy.compose.yml, Task 6 —
+// consumed by internal/stack's FrontProxyUpArgs/FrontProxyDownArgs).
 func Generate(c *deploy.Config, outDir string) error {
 	compose, err := Compose(c)
 	if err != nil {
 		return err
+	}
+	proxyCompose, err := ProxyCompose()
+	if err != nil {
+		return fmt.Errorf("proxy compose: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Join(outDir, "env"), 0o755); err != nil {
 		return err
@@ -43,6 +49,7 @@ func Generate(c *deploy.Config, outDir string) error {
 		{filepath.Join(outDir, "env", "app.env"), []byte(Env(c))},
 		{sprykerEnvPath, []byte(sprykerEnv)},
 		{filepath.Join(outDir, "Caddyfile"), []byte(Caddyfile(c))},
+		{filepath.Join(outDir, "proxy.compose.yml"), []byte(proxyCompose)},
 	}
 	for _, ep := range c.Endpoints() {
 		writes = append(writes, struct {

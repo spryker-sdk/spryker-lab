@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -10,6 +11,11 @@ import (
 // AppImage is the Phase-1b FrankenPHP image serving all entry-points. Pin by
 // digest once the image is published.
 const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 2026-07-02
+
+// ProxyImage is the shared front-proxy's fixed image (Task 6): a stock,
+// unmodified Caddy — all the routing logic lives in the generated Caddyfile
+// it mounts, never in a custom image.
+const ProxyImage = "caddy:2-alpine"
 
 // sidecarNames is the fixed list of 1a sidecar service names every app/cli
 // service depends_on. Kept in one place so AppServices' dependency list can't
@@ -117,4 +123,37 @@ func AppServiceNames(c *deploy.Config) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ProxyCompose is the thin, always-up shared front-proxy stack: a single
+// stock Caddy that terminates TLS (local CA) and routes by Host to each
+// worktree's app services over the external lab-shared network (amendment
+// 2). Its Caddyfile is the generated ./Caddyfile (ProxyRoutes, caddy.go),
+// mounted at the stock Caddy config path /etc/caddy/Caddyfile — NOT
+// /etc/frankenphp, which is the per-app image's own config path. It takes no
+// deploy input: the proxy's shape never varies per worktree, only the
+// Caddyfile content it mounts does. Like every other emitted image
+// (amendment 6), ProxyImage is resolved to a local digest pin rather than
+// left as a driftable tag.
+func ProxyCompose() (string, error) {
+	pinned, err := ResolveImageDigest(ProxyImage)
+	if err != nil {
+		return "", fmt.Errorf("resolve digest for image %q: %w", ProxyImage, err)
+	}
+	return fmt.Sprintf(`services:
+  front-proxy:
+    image: %s
+    container_name: lab-front-proxy
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    networks: [default]
+networks:
+  default:
+    name: lab-shared
+volumes:
+  caddy_data:
+`, pinned), nil
 }

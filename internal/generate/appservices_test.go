@@ -1,8 +1,11 @@
 package generate
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"spryker-lab/internal/deploy"
 )
@@ -100,6 +103,68 @@ func TestAppServiceNames_SortedAppSlugsOnly(t *testing.T) {
 		if i > 0 && names[i-1] >= n {
 			t.Errorf("names not sorted: %v", names)
 		}
+	}
+}
+
+func TestProxyCompose_ValidYAMLPinnedImage(t *testing.T) {
+	got, err := ProxyCompose()
+	if err != nil {
+		t.Fatalf("ProxyCompose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Image     string   `yaml:"image"`
+			Volumes   []string `yaml:"volumes"`
+			Ports     []string `yaml:"ports"`
+			Networks  []string `yaml:"networks"`
+			Restart   string   `yaml:"restart"`
+			Container string   `yaml:"container_name"`
+		} `yaml:"services"`
+		Networks map[string]struct {
+			Name string `yaml:"name"`
+		} `yaml:"networks"`
+		Volumes map[string]any `yaml:"volumes"`
+	}
+	if err := yaml.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("ProxyCompose is not valid YAML: %v\n%s", err, got)
+	}
+	fp, ok := parsed.Services["front-proxy"]
+	if !ok {
+		t.Fatalf("proxy compose missing front-proxy service:\n%s", got)
+	}
+	if !strings.Contains(fp.Image, "@sha256:") {
+		t.Errorf("front-proxy image %q is not digest-pinned", fp.Image)
+	}
+	if fp.Container != "lab-front-proxy" {
+		t.Errorf("front-proxy container_name = %q, want lab-front-proxy", fp.Container)
+	}
+	if joined := strings.Join(fp.Volumes, "\n"); !strings.Contains(joined, "/etc/caddy/Caddyfile") {
+		t.Errorf("front-proxy must mount the generated Caddyfile at the stock /etc/caddy path: %v", fp.Volumes)
+	}
+	if joined := strings.Join(fp.Volumes, "\n"); strings.Contains(joined, "/etc/frankenphp") {
+		t.Errorf("front-proxy must not use the app image's /etc/frankenphp path: %v", fp.Volumes)
+	}
+	if _, ok := parsed.Volumes["caddy_data"]; !ok {
+		t.Errorf("proxy compose missing the persistent caddy_data volume:\n%s", got)
+	}
+	if net, ok := parsed.Networks["default"]; !ok || net.Name != "lab-shared" {
+		t.Errorf("proxy compose default network must be named lab-shared, got %+v", parsed.Networks)
+	}
+}
+
+// TestProxyCompose_DigestResolveError proves the proxy image is never
+// emitted unpinned even on a resolve failure (amendment 6, mirroring
+// TestCompose_DigestResolveError for the main stack).
+func TestProxyCompose_DigestResolveError(t *testing.T) {
+	prev := ResolveImageDigest
+	t.Cleanup(func() { ResolveImageDigest = prev })
+	ResolveImageDigest = func(ref string) (string, error) {
+		return "", fmt.Errorf("image %q not found in local docker daemon", ref)
+	}
+	if _, err := ProxyCompose(); err == nil {
+		t.Fatal("expected error, got nil")
+	} else if !strings.Contains(err.Error(), ProxyImage) {
+		t.Errorf("error %q does not name the proxy image %q", err, ProxyImage)
 	}
 }
 
