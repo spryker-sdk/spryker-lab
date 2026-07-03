@@ -23,6 +23,8 @@ type Options struct {
 	Env         string   // APPLICATION_ENV; default "docker.dev"
 	Interactive bool     // allocate a TTY (lab cli, or lab exec -i)
 	Testing     bool     // testing-store context (fixtures/acceptance)
+	XDebug      bool     // per-exec debugging (lab exec --xdebug); never restarts the web services
+	XDebugHost  string   // XDEBUG_CLIENT_HOST override; default "host.docker.internal" (see Plan)
 }
 
 // Resolve fills in defaults that were left unset. Explicit values always
