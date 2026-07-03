@@ -1,0 +1,120 @@
+package generate
+
+import (
+	"sort"
+	"strings"
+
+	"spryker-lab/internal/deploy"
+)
+
+// AppImage is the Phase-1b FrankenPHP image serving all entry-points. Pin by
+// digest once the image is published.
+const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 2026-07-02
+
+// sidecarNames is the fixed list of 1a sidecar service names every app/cli
+// service depends_on. Kept in one place so AppServices' dependency list can't
+// drift from compose.go's sidecar map.
+var sidecarNames = []string{"database", "session", "key_value_store", "broker", "search", "mail"}
+
+// sharedEnvMap parses SprykerEnv's KEY=VALUE lines (skipping comments/blanks)
+// into a map, so each app/cli service can carry the shared env plus its own keys.
+func sharedEnvMap(c *deploy.Config) map[string]string {
+	m := map[string]string{}
+	for _, line := range strings.Split(SprykerEnv(c), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if ok {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// AppServices builds one FrankenPHP app service per endpoint plus one
+// long-lived cli service, to be merged into the 1a sidecar compose map
+// (Generate(), Task 5). Design: the APPLICATION env is process-global, so
+// each entry-point gets its own process (its own service), all from the one
+// AppImage, sharing the suite code mount. There is deliberately no service
+// named "app" — callers address the per-endpoint services by their slugs
+// (AppServiceNames) or the "cli" service.
+func AppServices(c *deploy.Config) map[string]composeService {
+	shared := sharedEnvMap(c)
+
+	out := map[string]composeService{}
+	for _, ep := range c.Endpoints() {
+		env := map[string]string{}
+		for k, v := range shared {
+			env[k] = v
+		}
+		env["APPLICATION"] = ep.EntryPoint
+		// LAB_ENTRYPOINT is the Phase-1b image's own contract var: its baked
+		// entrypoint script renders /etc/frankenphp/Caddyfile's document
+		// root from it. Set alongside the pre-generated per-app Caddyfile
+		// mount (below) as a belt-and-suspenders fallback in case that
+		// mount's content and the script's own render ever diverge.
+		env["LAB_ENTRYPOINT"] = ep.EntryPoint
+		env["SPRYKER_CODE_BUCKET"] = ep.Region
+		env["SPRYKER_SERVED_HOST"] = ep.Host
+		name := serviceSlug(ep.Host)
+		out[name] = composeService{
+			Image: AppImage,
+			Volumes: []string{
+				"${SUITE_DIR:-../suite}:/app",
+				"./caddy/" + name + ".Caddyfile:/etc/frankenphp/Caddyfile:ro",
+			},
+			Environment: env,
+			DependsOn:   sidecarNames,
+			// default + the external lab-shared network the front-proxy
+			// routes over (amendment 2); `lab up` creates lab-shared
+			// (Task 6). No host ports: the shared proxy reaches every app
+			// service on the compose network.
+			Networks: []string{"default", "lab-shared"},
+			// Explicit healthcheck: every app service must probe the
+			// lab-specific endpoint itself rather than inherit the image's
+			// baked check (amendment 1).
+			Healthcheck: &composeHealth{
+				Test:     []string{"CMD", "curl", "-fsS", "http://localhost:80/lab-health"},
+				Interval: "5s", Timeout: "3s", Retries: 12,
+			},
+			Restart: "unless-stopped",
+		}
+	}
+
+	cliEnv := map[string]string{}
+	for k, v := range shared {
+		cliEnv[k] = v
+	}
+	out["cli"] = composeService{
+		Image:       AppImage,
+		Command:     []string{"sleep", "infinity"},
+		Volumes:     []string{"${SUITE_DIR:-../suite}:/app"},
+		WorkingDir:  "/app",
+		Environment: cliEnv,
+		DependsOn:   sidecarNames,
+		// The cli service is a console/composer worker, not a routed
+		// entry-point: it never joins lab-shared (amendment 4).
+		Networks: []string{"default"},
+		Restart:  "unless-stopped",
+	}
+	return out
+}
+
+// AppServiceNames returns the sorted list of "app-*" compose service names
+// AppServices produces, excluding "cli". Task 6 uses this to address every
+// app container (e.g. to wait for health) without a service literally named
+// "app" (amendment 5).
+func AppServiceNames(c *deploy.Config) []string {
+	svcs := AppServices(c)
+	names := make([]string, 0, len(svcs))
+	for name := range svcs {
+		if name == "cli" {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}

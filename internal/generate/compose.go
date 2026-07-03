@@ -17,6 +17,11 @@ type composeService struct {
 	Image       string            `yaml:"image"`
 	Command     []string          `yaml:"command,omitempty"`
 	Environment map[string]string `yaml:"environment,omitempty"`
+	Volumes     []string          `yaml:"volumes,omitempty"`
+	WorkingDir  string            `yaml:"working_dir,omitempty"`
+	DependsOn   []string          `yaml:"depends_on,omitempty"`
+	Networks    []string          `yaml:"networks,omitempty"`
+	Restart     string            `yaml:"restart,omitempty"`
 	Healthcheck *composeHealth    `yaml:"healthcheck,omitempty"`
 }
 
