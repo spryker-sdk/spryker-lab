@@ -171,6 +171,46 @@ func TestProxyCompose_DigestResolveError(t *testing.T) {
 	}
 }
 
+// TestProxyCompose_HostPortOverride proves LAB_PROXY_HTTP_PORT /
+// LAB_PROXY_HTTPS_PORT remap the published host ports without touching the
+// container-internal 80/443 the mounted Caddyfile expects — the escape
+// hatch for hosts where the DockerSDK dev stack has already bound 0.0.0.0
+// 80/443 on its own gateway.
+func TestProxyCompose_HostPortOverride(t *testing.T) {
+	t.Setenv("LAB_PROXY_HTTP_PORT", "8880")
+	t.Setenv("LAB_PROXY_HTTPS_PORT", "8443")
+
+	got, err := ProxyCompose()
+	if err != nil {
+		t.Fatalf("ProxyCompose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Ports []string `yaml:"ports"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("ProxyCompose is not valid YAML: %v\n%s", err, got)
+	}
+	fp, ok := parsed.Services["front-proxy"]
+	if !ok {
+		t.Fatalf("proxy compose missing front-proxy service:\n%s", got)
+	}
+	want := []string{"8880:80", "8443:443"}
+	if len(fp.Ports) != len(want) || fp.Ports[0] != want[0] || fp.Ports[1] != want[1] {
+		t.Errorf("front-proxy ports = %v, want %v", fp.Ports, want)
+	}
+}
+
+// TestProxyCompose_HostPortInvalid proves a garbage override fails loudly
+// rather than silently emitting a broken compose file.
+func TestProxyCompose_HostPortInvalid(t *testing.T) {
+	t.Setenv("LAB_PROXY_HTTP_PORT", "not-a-port")
+	if _, err := ProxyCompose(); err == nil {
+		t.Fatal("expected error for non-numeric LAB_PROXY_HTTP_PORT, got nil")
+	}
+}
+
 func keys(m map[string]composeService) []string {
 	var k []string
 	for x := range m {

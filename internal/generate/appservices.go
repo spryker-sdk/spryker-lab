@@ -2,7 +2,9 @@ package generate
 
 import (
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"spryker-lab/internal/deploy"
@@ -135,17 +137,35 @@ func AppServiceNames(c *deploy.Config) []string {
 // Caddyfile content it mounts does. Like every other emitted image
 // (amendment 6), ProxyImage is resolved to a local digest pin rather than
 // left as a driftable tag.
+//
+// The published host ports default to 80/443 but are overridable via the
+// LAB_PROXY_HTTP_PORT / LAB_PROXY_HTTPS_PORT env vars (read at generate
+// time): on hosts where the DockerSDK dev stack is already running, its
+// gateway has already bound 0.0.0.0:80/443, so the lab front-proxy would
+// otherwise fail to start ("port is already allocated") — the two tools must
+// be able to coexist. Only the host-side publish changes; the container
+// keeps listening on 80/443 internally exactly as the mounted Caddyfile
+// expects, so the 308-to-https contract and TLS SNI routing keep working via
+// curl --connect-to or a browser hosts-file entry.
 func ProxyCompose() (string, error) {
 	pinned, err := ResolveImageDigest(ProxyImage)
 	if err != nil {
 		return "", fmt.Errorf("resolve digest for image %q: %w", ProxyImage, err)
+	}
+	httpPort, err := proxyHostPort("LAB_PROXY_HTTP_PORT", "80")
+	if err != nil {
+		return "", err
+	}
+	httpsPort, err := proxyHostPort("LAB_PROXY_HTTPS_PORT", "443")
+	if err != nil {
+		return "", err
 	}
 	return fmt.Sprintf(`services:
   front-proxy:
     image: %s
     container_name: lab-front-proxy
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
+    ports: ["%s:80", "%s:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -155,5 +175,21 @@ networks:
     external: true
 volumes:
   caddy_data:
-`, pinned), nil
+`, pinned, httpPort, httpsPort), nil
+}
+
+// proxyHostPort reads the named env var as the host-side port ProxyCompose
+// should publish, defaulting to def when unset. It fails loudly rather than
+// emitting a broken compose file when the override is set but not a valid
+// TCP port number.
+func proxyHostPort(env, def string) (string, error) {
+	v := os.Getenv(env)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 65535 {
+		return "", fmt.Errorf("%s=%q is not a valid port number", env, v)
+	}
+	return v, nil
 }
