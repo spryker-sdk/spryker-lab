@@ -126,6 +126,39 @@ func TestRun_Up_RunsNetworkCreateThenFrontProxyThenStackUp(t *testing.T) {
 	}
 }
 
+// TestRun_Up_NetworkCreateFails_StillProceeds pins the deliberate swallow:
+// a failing `docker network create` (e.g. the expected "already exists"
+// from a prior `lab up` — indistinguishable from any other failure through
+// the execer, which carries no structured error reason) must not abort
+// `lab up`; the front-proxy and worktree stack still come up in order and
+// the command exits 0. A genuinely broken network state surfaces at the
+// compose-up step instead.
+func TestRun_Up_NetworkCreateFails_StillProceeds(t *testing.T) {
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "network create")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"up", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0 despite network-create failure, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if len(calls) != 3 {
+		t.Fatalf("expected all 3 docker invocations, got %d: %v", len(calls), calls)
+	}
+	if got := strings.Join(calls[0], " "); got != "docker network create "+stack.SharedNetwork {
+		t.Errorf("call[0] = %q, want network create", got)
+	}
+	if got := strings.Join(calls[1], " "); !strings.Contains(got, "lab-front-proxy") || !strings.Contains(got, "up -d") {
+		t.Errorf("call[1] = %q, want front-proxy compose up -d", got)
+	}
+	if got := strings.Join(calls[2], " "); !strings.Contains(got, "up -d --wait") {
+		t.Errorf("call[2] = %q, want stack up", got)
+	}
+}
+
 // TestRun_Up_FrontProxyFails_StopsBeforeStackUp proves error propagation:
 // when the shared front-proxy fails to come up, `lab up` must report the
 // error and must NOT proceed to bring up the worktree stack.

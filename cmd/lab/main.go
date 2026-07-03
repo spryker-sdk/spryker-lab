@@ -90,6 +90,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// Idempotent by design (amendment 2): a "network already exists"
 		// failure from a concurrent or prior `lab up` is expected, so its
 		// error is deliberately swallowed rather than propagated.
+		// Deliberately ignore ALL network-create failures, not just
+		// "already exists": the execer carries no structured error reason
+		// to tell them apart. A genuinely broken network state surfaces one
+		// step later when compose up cannot resolve the external lab-shared
+		// network — docker's own stderr (visible to the user) then names
+		// the real cause.
 		_ = runCmd("docker", stack.NetworkCreateArgs()...)
 		if err := runCmd("docker", stack.FrontProxyUpArgs(filepath.Join(*out, "Caddyfile"))...); err != nil {
 			fmt.Fprintf(stderr, "error: front-proxy up: %v\n", err)
