@@ -8,6 +8,13 @@ OUT=/etc/frankenphp/Caddyfile
 LAB_ENTRYPOINT="${LAB_ENTRYPOINT:-Yves}"
 LAB_HTTP_PORT="${LAB_HTTP_PORT:-80}"
 
+# An externally-managed Caddyfile (the stack generator mounts a per-app config
+# read-only at $OUT) wins over self-rendering: skip instead of failing the boot.
+if [ -e "$OUT" ] && [ ! -w "$OUT" ]; then
+    echo "lab-render-caddyfile: $OUT is externally managed (read-only); skipping render" >&2
+    exit 0
+fi
+
 # Allowlist guard: an <App> dir name is strictly alphanumeric/underscore. This
 # blocks path escapes like '..' or 'x/y' (empty already defaulted to Yves above);
 # the generator only ever emits known <App> names, so this is defense-in-depth.
