@@ -78,6 +78,7 @@ type Config struct {
 	Image       Image             `yaml:"image"`
 	Regions     map[string]Region `yaml:"regions"`
 	Services    Services          `yaml:"services"`
+	Groups      map[string]Group  `yaml:"groups"`
 }
 
 // Parse reads and validates a deploy file into a Config.
@@ -110,4 +111,124 @@ func (c *Config) PrimaryRegion() Region {
 	}
 	sort.Strings(keys)
 	return c.Regions[keys[0]]
+}
+
+// DefaultStore returns the Spryker store key used for APPLICATION_STORE — the
+// legacy per-store identity some framework code paths still require even when
+// SPRYKER_DYNAMIC_STORE_MODE is on. This is intentionally NOT parsed from
+// deploy.dev.yml: the file has no region->store mapping and no "store"/"stores"
+// key anywhere (confirmed against the real ~/www/suite/deploy.dev.yml — the
+// EU region block carries no store data). The actual store keys live in the
+// suite's config/Shared/stores.php, independent of any region: "DE" is the
+// base template store there (AT and US both extend it), so it is the correct,
+// stable single default. In dynamic-store mode, config_default.php's
+// day-to-day namespace resolution already keys off SPRYKER_CURRENT_REGION, not
+// APPLICATION_STORE, so a fixed "DE" here does not disagree with that path —
+// it only satisfies the framework code that still expects a real store key.
+// Defined once here so the app services (this slice) and the cli service
+// (Phase 1e) never disagree.
+func (c *Config) DefaultStore() string {
+	return "DE"
+}
+
+// --- Phase 1c: groups → endpoints ---
+
+// Endpoint2 is the raw YAML shape of a single endpoint under
+// groups.<g>.applications.<a>.endpoints.<host>. Named to avoid clashing with the
+// flattened Endpoint below.
+type Endpoint2 struct {
+	Region     string `yaml:"region"`
+	EntryPoint string `yaml:"entry-point"`
+	Primal     bool   `yaml:"primal"`
+	Services   struct {
+		Session Namespaced `yaml:"session"`
+	} `yaml:"services"`
+}
+
+type Application struct {
+	Application string               `yaml:"application"`
+	Endpoints   map[string]Endpoint2 `yaml:"endpoints"`
+}
+
+type Group struct {
+	Region       string                 `yaml:"region"`
+	Applications map[string]Application `yaml:"applications"`
+}
+
+// Endpoint is the flattened, output-ready view consumed by the generator.
+type Endpoint struct {
+	Host             string
+	Application      string
+	EntryPoint       string
+	Region           string
+	SessionNamespace string
+}
+
+// entryPointForApplication derives the Spryker front-controller entry-point name
+// for an application when the deploy file does not set one explicitly. These map
+// application -> the entry-point directory Spryker serves for it.
+//
+// yves/merchant-portal/glue/glue-storefront/glue-backend/zed are confirmed
+// against the real suite's public/ front-controller directories (Yves,
+// MerchantPortal, Glue, GlueStorefront, GlueBackend, BackendApi all exist
+// verbatim; `ls ~/www/suite/public`).
+//
+// backoffice ("Zed") and backend-gateway ("ZedGateway") are NOT yet confirmed
+// — the real public/ listing has separate "Backoffice" and "BackendGateway"
+// directories instead. Routing (Task 4) keys only on hostname, so this wrong
+// guess does not break `lab up`; it would only misdirect
+// `root * /app/public/<EntryPoint>` for these two apps. Left as-is here
+// per the plan's own deferral: Task 4 Step 5 re-verifies against
+// `ls ~/www/suite/public` and fixes this function (re-running this test with
+// updated expectations) before the Caddyfile generator relies on it.
+func entryPointForApplication(app string) string {
+	switch app {
+	case "yves":
+		return "Yves"
+	case "merchant-portal":
+		return "MerchantPortal"
+	case "backoffice":
+		return "Zed" // NOT verified — see doc comment above; real dir is "Backoffice".
+	case "backend-gateway":
+		return "ZedGateway" // NOT verified — see doc comment above; real dir is "BackendGateway".
+	case "glue":
+		return "Glue"
+	case "glue-storefront":
+		return "GlueStorefront"
+	case "glue-backend":
+		return "GlueBackend"
+	case "zed":
+		return "BackendApi"
+	default:
+		return app
+	}
+}
+
+// Endpoints flattens all groups → applications → endpoints into a slice sorted by
+// Host, so generation is deterministic.
+func (c *Config) Endpoints() []Endpoint {
+	var out []Endpoint
+	for _, g := range c.Groups {
+		for _, app := range g.Applications {
+			for host, ep := range app.Endpoints {
+				entry := ep.EntryPoint
+				if entry == "" {
+					entry = entryPointForApplication(app.Application)
+				}
+				region := ep.Region
+				if region == "" {
+					region = g.Region
+				}
+				out = append(out, Endpoint{
+					Host:             host,
+					Application:      app.Application,
+					EntryPoint:       entry,
+					Region:           region,
+					SessionNamespace: string(ep.Services.Session.Namespace),
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	return out
 }
