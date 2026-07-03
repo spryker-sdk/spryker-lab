@@ -49,7 +49,19 @@ type Namespaced struct {
 	Namespace Scalar `yaml:"namespace"`
 }
 
+// RegionMailSender is the region's outbound-mail identity, source of
+// SPRYKER_MAIL_SENDER_EMAIL/_NAME (MailConstants::SENDER_EMAIL/NAME).
+type RegionMailSender struct {
+	Name  string `yaml:"name"`
+	Email string `yaml:"email"`
+}
+
+type RegionMail struct {
+	Sender RegionMailSender `yaml:"sender"`
+}
+
 type RegionServices struct {
+	Mail          RegionMail     `yaml:"mail"`
 	Database      RegionDatabase `yaml:"database"`
 	Broker        Namespaced     `yaml:"broker"`
 	KeyValueStore Namespaced     `yaml:"key_value_store"`
@@ -65,9 +77,14 @@ type PHP struct {
 	Ini               map[string]string `yaml:"ini"`
 }
 
+// Image.Environment carries the deploy file's image.environment map — mixed
+// scalar types (bool SPRYKER_DYNAMIC_STORE_MODE, string SPRYKER_YVES_HOST_EU,
+// int ..._PORT keys, ...), hence Scalar values, matching the Namespaced
+// pattern above.
 type Image struct {
-	Tag string `yaml:"tag"`
-	PHP PHP    `yaml:"php"`
+	Tag         string            `yaml:"tag"`
+	PHP         PHP               `yaml:"php"`
+	Environment map[string]Scalar `yaml:"environment"`
 }
 
 // Config is the parsed subset of a Spryker deploy.dev.yml that Lab needs.
@@ -164,9 +181,13 @@ type Endpoint struct {
 	SessionNamespace string
 }
 
-// entryPointForApplication derives the Spryker front-controller entry-point name
+// EntryPointForApplication derives the Spryker front-controller entry-point name
 // for an application when the deploy file does not set one explicitly. These map
-// application -> the entry-point directory Spryker serves for it.
+// application -> the entry-point directory Spryker serves for it. Exported so
+// Phase 1c's SprykerEnv reconciliation (internal/generate) can also use it to
+// pick an application's CANONICAL endpoint when it declares more than one
+// (e.g. "yves" carries both the real storefront and a "Configurator" demo
+// endpoint under an explicit, different entry-point override).
 //
 // yves/merchant-portal/glue/glue-storefront/glue-backend/zed are confirmed
 // against the real suite's public/ front-controller directories (Yves,
@@ -181,7 +202,7 @@ type Endpoint struct {
 // per the plan's own deferral: Task 4 Step 5 re-verifies against
 // `ls ~/www/suite/public` and fixes this function (re-running this test with
 // updated expectations) before the Caddyfile generator relies on it.
-func entryPointForApplication(app string) string {
+func EntryPointForApplication(app string) string {
 	switch app {
 	case "yves":
 		return "Yves"
@@ -213,7 +234,7 @@ func (c *Config) Endpoints() []Endpoint {
 			for host, ep := range app.Endpoints {
 				entry := ep.EntryPoint
 				if entry == "" {
-					entry = entryPointForApplication(app.Application)
+					entry = EntryPointForApplication(app.Application)
 				}
 				region := ep.Region
 				if region == "" {

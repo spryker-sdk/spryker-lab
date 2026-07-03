@@ -39,6 +39,30 @@ func TestParse_RealisticFixture(t *testing.T) {
 	}
 }
 
+// TestParse_MailAndImageEnvironment covers the Phase 1c Task 2 model
+// extensions: the real deploy.dev.yml carries regions.EU.services.mail (the
+// SPRYKER_MAIL_SENDER_* source) and image.environment (the
+// SPRYKER_DYNAMIC_STORE_MODE source), neither parsed by Phase 1a.
+func TestParse_MailAndImageEnvironment(t *testing.T) {
+	c, err := Parse("testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	eu, ok := c.Regions["EU"]
+	if !ok {
+		t.Fatal("region EU missing")
+	}
+	if eu.Services.Mail.Sender.Name != "Spryker No-Reply" || eu.Services.Mail.Sender.Email != "no-reply@spryker.local" {
+		t.Errorf("Mail.Sender = %+v, want {Spryker No-Reply no-reply@spryker.local}", eu.Services.Mail.Sender)
+	}
+	if got := string(c.Image.Environment["SPRYKER_DYNAMIC_STORE_MODE"]); got != "true" {
+		t.Errorf("Image.Environment[SPRYKER_DYNAMIC_STORE_MODE] = %q, want true", got)
+	}
+	if got := string(c.Image.Environment["SPRYKER_YVES_HOST_EU"]); got != "yves.eu.spryker.local" {
+		t.Errorf("Image.Environment[SPRYKER_YVES_HOST_EU] = %q, want yves.eu.spryker.local", got)
+	}
+}
+
 func TestParse_NoRegions_Errors(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "no-regions.yml")
