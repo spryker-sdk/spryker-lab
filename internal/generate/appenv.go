@@ -5,11 +5,23 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 
 	"spryker-lab/internal/deploy"
 )
+
+var slugNonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
+
+// serviceSlug turns an endpoint host into a DNS-safe compose service name, e.g.
+// "yves.eu.spryker.local" -> "app-yves-eu". The ".spryker.local" suffix is
+// dropped; every other non-alphanumeric run becomes a dash.
+func serviceSlug(host string) string {
+	h := strings.ToLower(strings.TrimSuffix(host, ".spryker.local"))
+	h = slugNonAlnum.ReplaceAllString(h, "-")
+	return "app-" + strings.Trim(h, "-")
+}
 
 // primaryRegion returns the region key + block selected deterministically by
 // the lexicographically smallest key — mirrors (*deploy.Config).PrimaryRegion,
@@ -151,21 +163,24 @@ func SprykerEnv(c *deploy.Config) string {
 		{"SPRYKER_BROKER_CONNECTIONS", fmt.Sprintf(`{%q:{}}`, region)},
 
 		// Inter-app hosts point at each per-endpoint app service's
-		// compose-internal service name; every app listens on the same
-		// internal :80 (no host port mapping — Task 3's healthcheck also
-		// probes :80). SPRYKER_ZED_HOST (RPC gateway, ZedRequestConstants::
+		// COMPOSE-INTERNAL service name (the Task 3 slug, e.g.
+		// app-backend-gateway-eu) — the public FQDNs only resolve at the
+		// front proxy, not on the compose network, so Yves→Zed RPC would die
+		// with the raw endpoint hosts. Every app serves plain HTTP on the
+		// internal :80 (1b image contract; Task 3's healthcheck also probes
+		// :80). SPRYKER_ZED_HOST (RPC gateway, ZedRequestConstants::
 		// HOST_ZED_API) and SPRYKER_BE_HOST (backoffice browser UI,
 		// ApplicationConstants::BASE_URL_ZED) are DIFFERENT endpoints — do
 		// not collapse them.
-		{"SPRYKER_ZED_HOST", hostByApplication(eps, "backend-gateway")},
+		{"SPRYKER_ZED_HOST", serviceSlug(hostByApplication(eps, "backend-gateway"))},
 		{"SPRYKER_ZED_PORT", "80"},
-		{"SPRYKER_BE_HOST", hostByApplication(eps, "backoffice")},
+		{"SPRYKER_BE_HOST", serviceSlug(hostByApplication(eps, "backoffice"))},
 		{"SPRYKER_BE_PORT", "80"},
-		{"SPRYKER_GLUE_BACKEND_HOST", hostByApplication(eps, "glue-backend")},
+		{"SPRYKER_GLUE_BACKEND_HOST", serviceSlug(hostByApplication(eps, "glue-backend"))},
 		{"SPRYKER_GLUE_BACKEND_PORT", "80"},
-		{"SPRYKER_GLUE_STOREFRONT_HOST", hostByApplication(eps, "glue-storefront")},
+		{"SPRYKER_GLUE_STOREFRONT_HOST", serviceSlug(hostByApplication(eps, "glue-storefront"))},
 		{"SPRYKER_GLUE_STOREFRONT_PORT", "80"},
-		{"SPRYKER_YVES_HOST_" + region, hostByApplication(eps, "yves")},
+		{"SPRYKER_YVES_HOST_" + region, serviceSlug(hostByApplication(eps, "yves"))},
 
 		{"SPRYKER_MAIL_SENDER_EMAIL", mail.Email},
 		{"SPRYKER_MAIL_SENDER_NAME", mail.Name},

@@ -61,17 +61,19 @@ func TestSprykerEnv_Golden(t *testing.T) {
 		"SPRYKER_BROKER_NAMESPACE=eu-docker",
 		`SPRYKER_BROKER_CONNECTIONS={"EU":{}}`,
 
-		// Inter-app hosts (amendment 3) — ZED (RPC gateway) vs BE (backoffice
-		// browser UI) are DIFFERENT endpoints; both are required.
-		"SPRYKER_ZED_HOST=backend-gateway.eu.spryker.local",
+		// Inter-app hosts (amendment 3) — compose-internal service slugs
+		// (Task 3's service names), NOT the public FQDNs, which don't
+		// resolve on the compose network. ZED (RPC gateway) vs BE
+		// (backoffice browser UI) are DIFFERENT endpoints; both required.
+		"SPRYKER_ZED_HOST=app-backend-gateway-eu",
 		"SPRYKER_ZED_PORT=80",
-		"SPRYKER_BE_HOST=backoffice.eu.spryker.local",
+		"SPRYKER_BE_HOST=app-backoffice-eu",
 		"SPRYKER_BE_PORT=80",
-		"SPRYKER_GLUE_BACKEND_HOST=glue-backend.eu.spryker.local",
+		"SPRYKER_GLUE_BACKEND_HOST=app-glue-backend-eu",
 		"SPRYKER_GLUE_BACKEND_PORT=80",
-		"SPRYKER_GLUE_STOREFRONT_HOST=glue-storefront.eu.spryker.local",
+		"SPRYKER_GLUE_STOREFRONT_HOST=app-glue-storefront-eu",
 		"SPRYKER_GLUE_STOREFRONT_PORT=80",
-		"SPRYKER_YVES_HOST_EU=yves.eu.spryker.local",
+		"SPRYKER_YVES_HOST_EU=app-yves-eu",
 
 		"SPRYKER_MAIL_SENDER_EMAIL=no-reply@spryker.local",
 		"SPRYKER_MAIL_SENDER_NAME=Spryker No-Reply",
