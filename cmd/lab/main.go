@@ -97,6 +97,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stderr)
 		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (required)")
 		out := fs.String("out", ".lab", "output directory")
+		noBrokerInit := fs.Bool("no-broker-init", false, "skip broker vhost/user/permissions provisioning and queue:setup")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
@@ -136,6 +137,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err := runCmd("docker", stack.UpArgs(project, *out)...); err != nil {
 			fmt.Fprintf(stderr, "error: stack up: %v\n", err)
 			return 1
+		}
+		// Broker vhost/user/permissions + queue:setup (Phase 1f Task 1): a
+		// stack without them is not usable, so any failure here is a hard
+		// error for `up` — --no-broker-init is the only opt-out (e.g. a
+		// worktree targeting an already-provisioned shared broker).
+		if !*noBrokerInit {
+			if err := runBrokerInit(cfg, project, *out, os.Stdin, stdout, stderr); err != nil {
+				fmt.Fprintf(stderr, "error: %v\n", err)
+				return 1
+			}
 		}
 		fmt.Fprintf(stdout, "lab up: project %s, endpoints:\n", project)
 		for _, ep := range cfg.Endpoints() {

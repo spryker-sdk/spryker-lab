@@ -100,7 +100,10 @@ func TestRun_Up_RunsNetworkCreateThenFrontProxyThenStackUp(t *testing.T) {
 
 	var out, errBuf bytes.Buffer
 	tmp := t.TempDir()
-	code := run([]string{"up", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp}, &out, &errBuf)
+	// --no-broker-init: this test is scoped to the network/front-proxy/stack
+	// ordering (amendment 2); broker-init + queue:setup wiring (Phase 1f Task
+	// 1) is covered by its own tests below.
+	code := run([]string{"up", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp, "--no-broker-init"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
 	}
@@ -141,7 +144,9 @@ func TestRun_Up_NetworkCreateFails_StillProceeds(t *testing.T) {
 
 	var out, errBuf bytes.Buffer
 	tmp := t.TempDir()
-	code := run([]string{"up", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp}, &out, &errBuf)
+	// --no-broker-init: scoped to the network-create swallow, same rationale
+	// as TestRun_Up_RunsNetworkCreateThenFrontProxyThenStackUp above.
+	code := run([]string{"up", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp, "--no-broker-init"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("expected exit 0 despite network-create failure, got %d (stderr=%q)", code, errBuf.String())
 	}

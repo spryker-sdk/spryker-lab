@@ -12,7 +12,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -90,7 +90,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -168,7 +168,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -246,7 +246,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -324,7 +324,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -402,7 +402,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -480,7 +480,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -558,7 +558,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -636,7 +636,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret
@@ -719,7 +719,7 @@ services:
             SPRYKER_BROKER_API_PASSWORD: secret
             SPRYKER_BROKER_API_PORT: "15672"
             SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{}}'
+            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
             SPRYKER_BROKER_HOST: broker
             SPRYKER_BROKER_NAMESPACE: eu-docker
             SPRYKER_BROKER_PASSWORD: secret

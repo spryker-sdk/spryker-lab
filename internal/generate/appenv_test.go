@@ -59,7 +59,10 @@ func TestSprykerEnv_Golden(t *testing.T) {
 		"SPRYKER_BROKER_API_USERNAME=spryker",
 		"SPRYKER_BROKER_API_PASSWORD=secret",
 		"SPRYKER_BROKER_NAMESPACE=eu-docker",
-		`SPRYKER_BROKER_CONNECTIONS={"EU":{}}`,
+		// The inner object is fully populated (not `{}`) so config_default.php
+		// can resolve RABBITMQ_VIRTUAL_HOST for the default connection without
+		// an "Undefined array key" warning (see brokerConnectionsJSON).
+		`SPRYKER_BROKER_CONNECTIONS={"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}`,
 
 		// Inter-app hosts (amendment 3) — compose-internal service slugs
 		// (Task 3's service names), NOT the public FQDNs, which don't

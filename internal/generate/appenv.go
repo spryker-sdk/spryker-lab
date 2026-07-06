@@ -160,7 +160,7 @@ func SprykerEnv(c *deploy.Config) string {
 		{"SPRYKER_BROKER_API_USERNAME", c.Services.Broker.API.Username},
 		{"SPRYKER_BROKER_API_PASSWORD", c.Services.Broker.API.Password},
 		{"SPRYKER_BROKER_NAMESPACE", brokerNS},
-		{"SPRYKER_BROKER_CONNECTIONS", fmt.Sprintf(`{%q:{}}`, region)},
+		{"SPRYKER_BROKER_CONNECTIONS", brokerConnectionsJSON(region, brokerNS, c.Services.Broker.API)},
 
 		// Inter-app hosts point at each per-endpoint app service's
 		// COMPOSE-INTERNAL service name (the Task 3 slug, e.g.
@@ -198,6 +198,39 @@ func SprykerEnv(c *deploy.Config) string {
 		fmt.Fprintf(&b, "%s=%s\n", kv[0], kv[1])
 	}
 	return b.String()
+}
+
+// brokerConnectionsJSON renders SPRYKER_BROKER_CONNECTIONS' JSON value for a
+// single connection keyed by region. The inner object's keys are the
+// RabbitMqEnv PHP CONSTANT NAMES (not their string values) — config_
+// default.php's connection-parsing loop does
+// `constant(RabbitMqEnv::class . '::' . $constant)` for every key of this
+// object, resolving e.g. "RABBITMQ_HOST" to RabbitMqEnv::RABBITMQ_HOST before
+// writing it into $config[RabbitMqEnv::RABBITMQ_CONNECTIONS][$key][...]; the
+// JSON key is that bare constant name, not the constant's own value.
+//
+// config_default.php's own $defaultConnection only pre-fills HOST/PORT/
+// USERNAME/PASSWORD (from the flat SPRYKER_BROKER_* scalars) — it never
+// pre-fills RABBITMQ_VIRTUAL_HOST. An empty inner object (`{}`), which is
+// what earlier Lab builds emitted, therefore left
+// $config[RabbitMqEnv::RABBITMQ_CONNECTIONS][$key][RabbitMqEnv::RABBITMQ_VIRTUAL_HOST]
+// entirely unset, and config_default.php's very next line
+// (SymfonyMessengerConstants::QUEUE_AMQP_VIRTUAL_HOST assignment) reads it
+// unconditionally — raising `Warning: Undefined array key
+// "RABBITMQ:RABBITMQ_VIRTUAL_HOST"` on every request. Filling the whole
+// connection object explicitly (not just the vhost) keeps this function
+// correct even if a future change made $defaultConnection's own fallbacks
+// diverge from these values.
+//
+// RABBITMQ_STORE_NAMES is deliberately NOT a field here: config_default.php
+// always overwrites it itself (to [$key], i.e. the region) right after
+// seeding $defaultConnection and before applying this object's keys, so
+// including it here would be inert at best and confusing at worst.
+func brokerConnectionsJSON(region, namespace string, api deploy.Credentials) string {
+	return fmt.Sprintf(
+		`{%q:{"RABBITMQ_HOST":%q,"RABBITMQ_PORT":%q,"RABBITMQ_USERNAME":%q,"RABBITMQ_PASSWORD":%q,"RABBITMQ_VIRTUAL_HOST":%q}}`,
+		region, "broker", "5672", api.Username, api.Password, namespace,
+	)
 }
 
 // AppSecrets are the Spryker bootstrap secrets that must exist for the app to
