@@ -84,6 +84,8 @@ func FreshnessPlans(o Options, appServices []string) []ExecPlan {
 func cliMaintenancePlan(o Options, command []string) ExecPlan {
 	co := o
 	co.Interactive = false
+	co.XDebug = false // maintenance follow-ups never want a debugger session
+	co.XDebugHost = ""
 	co.Bin = command[0]
 	co.Args = command[1:]
 	return Plan(co)

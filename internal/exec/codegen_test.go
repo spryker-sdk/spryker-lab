@@ -66,3 +66,15 @@ func TestFreshnessPlans_ApiGenerateAlsoClearsGlue(t *testing.T) {
 		t.Errorf("api:generate freshness must include a Glue cache clear/warmup, got %v", plans)
 	}
 }
+
+func TestFreshnessPlans_DropsXDebugFromMaintenancePlans(t *testing.T) {
+	// XDebug=true in the triggering command should NOT leak into freshness maintenance follow-ups.
+	o := Resolve(Options{Bin: "console", Args: []string{"transfer:generate"}, XDebug: true, XDebugHost: "127.0.0.1"}, cfgWithStore("DE"))
+	plans := FreshnessPlans(o, []string{"app-yves-eu"})
+	for _, p := range plans {
+		joined := strings.Join(p.Argv, " ")
+		if strings.Contains(joined, "XDEBUG_") {
+			t.Errorf("freshness maintenance plan must not carry XDEBUG_ env, got %v", p.Argv)
+		}
+	}
+}

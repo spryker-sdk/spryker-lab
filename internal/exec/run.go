@@ -60,6 +60,7 @@ func resolveInvocation(argv []string, interactive bool, tty func() bool) ([]stri
 
 // insertNoTTY adds -T immediately after the "exec" argument, matching where
 // Plan() would have put it had Options.Interactive been false to begin with.
+// This splice relies on Plan()'s fixed argv shape (docker's "exec" subcommand always precedes user tokens).
 func insertNoTTY(argv []string) []string {
 	out := make([]string, 0, len(argv)+1)
 	inserted := false

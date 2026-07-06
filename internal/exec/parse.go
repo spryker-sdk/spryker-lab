@@ -14,14 +14,15 @@ const (
 	KindTesting
 )
 
-// ParseArgs turns the raw arguments of one subcommand into Options. Shared flags
-// (--store/--env|-e/--project/--out/--xdebug, plus -i|--interactive on exec/cli
-// only) are consumed
-// until the first non-flag token or an explicit "--"; everything after is the
-// binary + its args, passed through verbatim (so the target binary's own flags
-// are never eaten). A leading-dash token that isn't a recognised shared flag is
-// an error naming the flag — it is never silently treated as the start of the
-// command (use "--" for that).
+// ParseArgs turns the raw arguments of one subcommand into Options.
+//
+// Shared flags (--store, --env, -e, --project, --out, --xdebug, and
+// -i/--interactive on exec/cli only) are consumed until the first non-flag
+// token or an explicit "--". Everything after is the binary + its args,
+// passed through verbatim, so the target binary's own flags are never eaten.
+// A leading-dash token that isn't a recognised shared flag is an error naming
+// the flag — it is never silently treated as the start of the command (use
+// "--" for that).
 func ParseArgs(kind Kind, args []string) (Options, error) {
 	o := Options{}
 	i := 0
