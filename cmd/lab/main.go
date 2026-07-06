@@ -65,7 +65,7 @@ var runExecPlan execPlanRunner = func(stdin io.Reader, stdout, stderr io.Writer,
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing> --deploy <deploy.dev.yml> [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs> --deploy <deploy.dev.yml> [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -226,8 +226,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runExecLike(exec.KindCli, args[1:], os.Stdin, stdout, stderr)
 	case "testing":
 		return runExecLike(exec.KindTesting, args[1:], os.Stdin, stdout, stderr)
+	case "jobs":
+		return runJobs(args[1:], os.Stdin, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli' or 'testing'\n", args[0])
+		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli', 'testing' or 'jobs'\n", args[0])
 		return 2
 	}
 }

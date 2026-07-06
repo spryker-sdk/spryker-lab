@@ -75,6 +75,11 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if !strings.Contains(joinedWorkerVolumes, ":/app") {
 		t.Errorf("worker missing suite mount at /app: %v", worker.Volumes)
 	}
+	// The generated crontab (Task 3) must be mounted read-only at the exact
+	// path lab-worker's supervisor probes before starting supercronic.
+	if !strings.Contains(joinedWorkerVolumes, "./crontab:/etc/lab/crontab:ro") {
+		t.Errorf("worker missing generated crontab mount at /etc/lab/crontab: %v", worker.Volumes)
+	}
 	// Full shared SprykerEnv, same as the app/cli services — the worker's
 	// queue:worker:start loop needs the same SPRYKER_* contract to reach the
 	// sidecars.

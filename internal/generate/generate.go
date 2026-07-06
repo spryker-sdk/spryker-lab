@@ -9,11 +9,13 @@ import (
 )
 
 // Generate writes the full worktree stack into outDir: the merged
-// sidecar+app+cli compose file, the LAB_* reference env, the reconciled
-// SPRYKER_* env (with generate-if-absent app secrets, amendment 3), the
-// shared front-proxy Caddyfile, one per-endpoint app Caddyfile, and the
+// sidecar+app+cli+worker compose file, the LAB_* reference env, the
+// reconciled SPRYKER_* env (with generate-if-absent app secrets, amendment
+// 3), the shared front-proxy Caddyfile, one per-endpoint app Caddyfile, the
 // shared front-proxy's own compose file (proxy.compose.yml, Task 6 —
-// consumed by internal/stack's FrontProxyUpArgs/FrontProxyDownArgs).
+// consumed by internal/stack's FrontProxyUpArgs/FrontProxyDownArgs), and the
+// supercronic crontab (Task 3) the worker service mounts read-only at
+// /etc/lab/crontab.
 func Generate(c *deploy.Config, outDir string) error {
 	compose, err := Compose(c)
 	if err != nil {
@@ -53,6 +55,7 @@ func Generate(c *deploy.Config, outDir string) error {
 		{sprykerEnvPath, []byte(sprykerEnv), 0o600},
 		{filepath.Join(outDir, "Caddyfile"), []byte(Caddyfile(c)), 0o644},
 		{filepath.Join(outDir, "proxy.compose.yml"), []byte(proxyCompose), 0o644},
+		{filepath.Join(outDir, "crontab"), []byte(Crontab(c, DefaultCronJobs)), 0o644},
 	}
 	for _, ep := range c.Endpoints() {
 		writes = append(writes, struct {

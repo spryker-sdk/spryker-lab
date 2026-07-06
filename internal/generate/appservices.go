@@ -131,7 +131,10 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	out["worker"] = composeService{
 		Image:   AppImage,
 		Command: []string{"lab-worker"},
-		Volumes: []string{"${SUITE_DIR:-../suite}:/app"},
+		// The generated crontab (Task 3, Crontab()/Generate()) is mounted
+		// read-only at the exact path lab-worker's supervisor probes
+		// (/etc/lab/crontab) before starting supercronic in the background.
+		Volumes: []string{"${SUITE_DIR:-../suite}:/app", "./crontab:/etc/lab/crontab:ro"},
 		// Same full SprykerEnv the cli service carries; unlike cli it does not
 		// need the vendor/bin PATH prepend (lab-worker invokes
 		// vendor/bin/console by its full path) or LAB_PHP_MEMORY_LIMIT=-1

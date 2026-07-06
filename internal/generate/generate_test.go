@@ -54,10 +54,21 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"compose.yml", "Caddyfile", "env/app.env", "env/spryker.env", "proxy.compose.yml",
-		"caddy/app-yves-eu.Caddyfile", "caddy/app-backend-api-eu.Caddyfile",
+		"caddy/app-yves-eu.Caddyfile", "caddy/app-backend-api-eu.Caddyfile", "crontab",
 	} {
 		if _, err := os.Stat(filepath.Join(out, rel)); err != nil {
 			t.Errorf("missing %s: %v", rel, err)
+		}
+	}
+	// The crontab must contain the default scheduler allowlist, so the
+	// worker's supercronic actually has jobs to fire.
+	crontab, err := os.ReadFile(filepath.Join(out, "crontab"))
+	if err != nil {
+		t.Fatalf("read crontab: %v", err)
+	}
+	for _, want := range []string{"oms:check-condition", "oms:check-timeout"} {
+		if !strings.Contains(string(crontab), want) {
+			t.Errorf("crontab missing job %q:\n%s", want, crontab)
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(out, "compose.yml"))

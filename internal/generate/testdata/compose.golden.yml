@@ -875,6 +875,7 @@ services:
             SPRYKER_ZED_PORT: "80"
         volumes:
             - ${SUITE_DIR:-../suite}:/app
+            - ./crontab:/etc/lab/crontab:ro
         depends_on:
             - database
             - session
