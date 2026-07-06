@@ -83,13 +83,17 @@ func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
 			// account to loopback, so broker-init can't bootstrap over the
 			// compose network as guest the way it did against LavinMQ. Seeding
 			// RABBITMQ_DEFAULT_USER/PASS with the deploy file's broker API creds
-			// creates that user (administrator-tagged, remotely reachable) on
-			// the broker's first boot — which is every `lab up`, since the
-			// broker carries no persistent volume — so broker-init then
+			// creates that user (administrator-tagged, remotely reachable) when
+			// the broker boots on a pristine mnesia dir. broker-init then
 			// authenticates as it to create the vhost, grant permissions, and
-			// declare queues. The vhost itself is left to broker-init (not
-			// RABBITMQ_DEFAULT_VHOST) so provisioning stays broker-agnostic and
-			// matches the 1d snapshot model (broker state re-created on boot).
+			// declare queues. RABBITMQ_DEFAULT_* is honoured only on a pristine
+			// data dir; the rabbitmq image declares an anonymous VOLUME for
+			// /var/lib/rabbitmq, so a recreate onto a migrated volume can skip
+			// it — harmless because broker-init re-PUTs the user/vhost/perms
+			// idempotently every `lab up` regardless. The vhost itself is left
+			// to broker-init (not RABBITMQ_DEFAULT_VHOST) so provisioning stays
+			// broker-agnostic and matches the 1d snapshot model (broker state
+			// re-created on boot, never carried in the snapshot).
 			Environment: map[string]string{
 				"RABBITMQ_DEFAULT_USER": c.Services.Broker.API.Username,
 				"RABBITMQ_DEFAULT_PASS": c.Services.Broker.API.Password,

@@ -181,7 +181,15 @@ func shQuote(s string) string {
 // deploy file contains.
 func CurlArgs(baseURL, username, password string, call HTTPCall) []string {
 	var b strings.Builder
-	b.WriteString("status=$(curl -sS -o /dev/null -w '%{http_code}'")
+	// --retry-connrefused + --retry ride out the brief window where the broker
+	// healthcheck (check_port_connectivity) has gone green but the management
+	// HTTP listener on :15672 is a beat behind accepting connections, and any
+	// transient 5xx while the mgmt plugin finishes starting. Without this a
+	// single connection-refused on the first call hard-fails `lab up`. It only
+	// smooths startup races — a genuinely-down broker still fails after the
+	// retries. A 2xx/409 is an HTTP response (curl exits 0), so retries never
+	// touch the idempotent already-exists path the status check tolerates.
+	b.WriteString("status=$(curl -sS --retry 5 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}'")
 	b.WriteString(" -u " + shQuote(username+":"+password))
 	b.WriteString(" -X " + shQuote(call.Method))
 	if call.Body != "" {

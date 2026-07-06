@@ -190,7 +190,7 @@ func TestCurlArgs_RendersEachCall(t *testing.T) {
 
 	vhostArgs := CurlArgs(baseURL, user, pass, plan[0])
 	want := []string{"sh", "-c",
-		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'spryker:secret' -X 'PUT' 'http://broker:15672/api/vhosts/eu-docker'` + caseTail,
+		`status=$(curl -sS --retry 5 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' -u 'spryker:secret' -X 'PUT' 'http://broker:15672/api/vhosts/eu-docker'` + caseTail,
 	}
 	if !equalArgs(vhostArgs, want) {
 		t.Errorf("CurlArgs(vhost) = %v, want %v", vhostArgs, want)
@@ -198,7 +198,7 @@ func TestCurlArgs_RendersEachCall(t *testing.T) {
 
 	userArgs := CurlArgs(baseURL, user, pass, plan[1])
 	wantUser := []string{"sh", "-c",
-		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'spryker:secret' -X 'PUT' -H 'Content-Type: application/json' -d '{"password":"secret","tags":"administrator"}' 'http://broker:15672/api/users/spryker'` + caseTail,
+		`status=$(curl -sS --retry 5 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' -u 'spryker:secret' -X 'PUT' -H 'Content-Type: application/json' -d '{"password":"secret","tags":"administrator"}' 'http://broker:15672/api/users/spryker'` + caseTail,
 	}
 	if !equalArgs(userArgs, wantUser) {
 		t.Errorf("CurlArgs(user) = %v, want %v", userArgs, wantUser)
