@@ -67,8 +67,18 @@ func InitPlan(cfg *deploy.Config) []HTTPCall {
 		{
 			Method: http.MethodPut,
 			Path:   "/api/users/" + username,
-			Body:   fmt.Sprintf(`{"password":%q,"tags":""}`, password),
-			Desc:   fmt.Sprintf("create user %q", username),
+			// "management" tag: RabbitMQ-compatible mgmt APIs deny HTTP
+			// access to untagged users regardless of password — an empty
+			// tags string yields an AMQP-only user whose every mgmt-API
+			// request 401s (live finding on the running LavinMQ: queue:setup
+			// over AMQP worked, but `curl -u spryker:secret
+			// .../api/queues/eu-docker` failed until the tag was added).
+			// "management" is the least-privileged tag that unlocks the HTTP
+			// API; AMQP is unaffected either way. PUT on an existing user
+			// updates it, so an idempotent re-`up` heals stacks provisioned
+			// tagless.
+			Body: fmt.Sprintf(`{"password":%q,"tags":"management"}`, password),
+			Desc: fmt.Sprintf("create user %q", username),
 		},
 		{
 			Method: http.MethodPut,

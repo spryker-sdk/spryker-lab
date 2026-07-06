@@ -24,16 +24,18 @@ func fixtureConfig(t *testing.T) *deploy.Config {
 // TestInitPlan_Golden pins the exact ordered method/path/body list InitPlan
 // builds from the fixture deploy file: vhost "eu-docker" (the fixture's EU
 // region broker namespace), user "spryker"/"secret" (the fixture's
-// services.broker.api creds), and full permissions for that user on that
-// vhost. Any change here is a contract change other code (cmd/lab's wiring,
-// a future host-published-port Init caller) would need to know about.
+// services.broker.api creds) tagged "management" (untagged users get 401
+// from the mgmt HTTP API — live finding; see InitPlan), and full permissions
+// for that user on that vhost. Any change here is a contract change other
+// code (cmd/lab's wiring, a future host-published-port Init caller) would
+// need to know about.
 func TestInitPlan_Golden(t *testing.T) {
 	cfg := fixtureConfig(t)
 	got := InitPlan(cfg)
 
 	want := []HTTPCall{
 		{Method: http.MethodPut, Path: "/api/vhosts/eu-docker", Body: "", Desc: `create vhost "eu-docker"`},
-		{Method: http.MethodPut, Path: "/api/users/spryker", Body: `{"password":"secret","tags":""}`, Desc: `create user "spryker"`},
+		{Method: http.MethodPut, Path: "/api/users/spryker", Body: `{"password":"secret","tags":"management"}`, Desc: `create user "spryker"`},
 		{Method: http.MethodPut, Path: "/api/permissions/eu-docker/spryker", Body: `{"configure":".*","write":".*","read":".*"}`, Desc: `grant permissions for "spryker" on vhost "eu-docker"`},
 	}
 
@@ -184,7 +186,7 @@ func TestCurlArgs_RendersEachCall(t *testing.T) {
 	userArgs := CurlArgs(baseURL, BootstrapUsername, BootstrapPassword, plan[1])
 	wantUser := []string{
 		"curl", "-fsS", "-u", "guest:guest", "-X", "PUT",
-		"-H", "Content-Type: application/json", "-d", `{"password":"secret","tags":""}`,
+		"-H", "Content-Type: application/json", "-d", `{"password":"secret","tags":"management"}`,
 		"http://broker:15672/api/users/spryker",
 	}
 	if !equalArgs(userArgs, wantUser) {
