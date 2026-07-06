@@ -58,5 +58,8 @@ compose can rely on `depends_on: condition: service_healthy`.
 ## Runtime details (dev-optimized)
 - **Opcache dev defaults:** `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`
   baked to never stale-cache bind-mounted code.
+- **Composer 2 baked in:** the installer's `composer dumpautoload` step (and other
+  composer-dependent workflows) require the binary; baked from the official
+  `composer:2` image.
 - **No frontend toolchain:** Node/Yarn not included in this image by design; frontend
   assets build in a separate one-shot `node:24` builder (`lab assets`, Phase 1f).
