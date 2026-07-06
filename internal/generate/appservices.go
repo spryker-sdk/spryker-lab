@@ -123,18 +123,56 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		// equivalent of `healthcheck: {disable: true}`.
 		Healthcheck: &composeHealth{Test: []string{"NONE"}},
 	}
+
+	workerEnv := map[string]string{}
+	for k, v := range shared {
+		workerEnv[k] = v
+	}
+	out["worker"] = composeService{
+		Image:   AppImage,
+		Command: []string{"lab-worker"},
+		Volumes: []string{"${SUITE_DIR:-../suite}:/app"},
+		// Same full SprykerEnv the cli service carries; unlike cli it does not
+		// need the vendor/bin PATH prepend (lab-worker invokes
+		// vendor/bin/console by its full path) or LAB_PHP_MEMORY_LIMIT=-1
+		// (that override exists for one-shot codegen commands like
+		// transfer:generate; the worker's queue:worker:start loop is a
+		// long-lived, steady-state consumer that has no reason to need
+		// unbounded memory, so it keeps the image's 512M default like the
+		// app-* services).
+		Environment: workerEnv,
+		DependsOn:   sidecarNames,
+		// A console/queue worker, not a routed entry-point: it never joins
+		// lab-shared (mirrors the cli service, amendment 4).
+		Networks: []string{"default"},
+		Restart:  "unless-stopped",
+		// Same wedge as cli (Task 8 smoke finding): worker has nothing on :80
+		// to probe, so it must not inherit AppImage's baked web healthcheck —
+		// that would never go healthy and hang `docker compose up --wait`
+		// forever. The worker's liveness is the supervisor loop itself
+		// (lab-worker restarts queue:worker:start on exit); there is no HTTP
+		// surface or SIGUSR1 reload path to check (see AppServiceNames).
+		Healthcheck: &composeHealth{Test: []string{"NONE"}},
+	}
 	return out
 }
 
 // AppServiceNames returns the sorted list of "app-*" compose service names
-// AppServices produces, excluding "cli". Task 6 uses this to address every
-// app container (e.g. to wait for health) without a service literally named
-// "app" (amendment 5).
+// AppServices produces, excluding "cli" and "worker". Task 6 uses this to
+// address every app container (e.g. to wait for health) without a service
+// literally named "app" (amendment 5). Filtering by the "app-" prefix
+// (rather than blacklisting non-app names one by one) means any future
+// non-HTTP service AppServices grows — like "worker" — is excluded by
+// construction: worker has no HTTP endpoint to health-wait on and no
+// SIGUSR1 reload path, so it deliberately has no service-slug (per-endpoint
+// host-derived) name here; codegen freshness still reaches it because
+// lab-worker's supervisor loop restarts the child process against the
+// current bind-mounted code on every iteration.
 func AppServiceNames(c *deploy.Config) []string {
 	svcs := AppServices(c)
 	names := make([]string, 0, len(svcs))
 	for name := range svcs {
-		if name == "cli" {
+		if !strings.HasPrefix(name, "app-") {
 			continue
 		}
 		names = append(names, name)

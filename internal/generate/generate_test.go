@@ -68,9 +68,9 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	if err := yaml.Unmarshal(b, &parsed); err != nil {
 		t.Fatalf("emitted compose not valid YAML: %v", err)
 	}
-	// 6 sidecars + 9 app + cli = 16.
-	if len(parsed.Services) != 16 {
-		t.Errorf("compose has %d services, want 16", len(parsed.Services))
+	// 6 sidecars + 9 app + cli + worker = 17.
+	if len(parsed.Services) != 17 {
+		t.Errorf("compose has %d services, want 17", len(parsed.Services))
 	}
 	for _, svc := range []string{"database", "app-yves-eu", "app-backoffice-eu", "cli"} {
 		if _, ok := parsed.Services[svc]; !ok {
@@ -97,7 +97,7 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		t.Fatalf("re-parse compose: %v", err)
 	}
 	for name, svc := range svcOut.Services {
-		if name == "cli" || strings.HasPrefix(name, "app-") {
+		if name == "cli" || name == "worker" || strings.HasPrefix(name, "app-") {
 			if svc.Image != AppImage {
 				t.Errorf("service %q image %q, want plain %q (local-only image)", name, svc.Image, AppImage)
 			}

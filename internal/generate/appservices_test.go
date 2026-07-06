@@ -16,9 +16,9 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	svcs := AppServices(c)
-	// One app service per endpoint (9) + one cli service = 10.
-	if len(svcs) != 10 {
-		t.Fatalf("got %d app/cli services, want 10: %v", len(svcs), keys(svcs))
+	// One app service per endpoint (9) + cli + worker = 11.
+	if len(svcs) != 11 {
+		t.Fatalf("got %d app/cli/worker services, want 11: %v", len(svcs), keys(svcs))
 	}
 	cli, ok := svcs["cli"]
 	if !ok {
@@ -61,6 +61,48 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if cli.Environment["LAB_PHP_MEMORY_LIMIT"] != "-1" {
 		t.Errorf("cli LAB_PHP_MEMORY_LIMIT = %q, want -1", cli.Environment["LAB_PHP_MEMORY_LIMIT"])
 	}
+	worker, ok := svcs["worker"]
+	if !ok {
+		t.Fatal("worker service missing")
+	}
+	if worker.Image != AppImage {
+		t.Errorf("worker image = %q, want %q", worker.Image, AppImage)
+	}
+	if len(worker.Command) != 1 || worker.Command[0] != "lab-worker" {
+		t.Errorf("worker command = %v, want [lab-worker]", worker.Command)
+	}
+	joinedWorkerVolumes := strings.Join(worker.Volumes, "\n")
+	if !strings.Contains(joinedWorkerVolumes, ":/app") {
+		t.Errorf("worker missing suite mount at /app: %v", worker.Volumes)
+	}
+	// Full shared SprykerEnv, same as the app/cli services — the worker's
+	// queue:worker:start loop needs the same SPRYKER_* contract to reach the
+	// sidecars.
+	if worker.Environment["SPRYKER_DB_HOST"] != "database" {
+		t.Errorf("worker missing shared SPRYKER_DB_HOST: %v", worker.Environment)
+	}
+	// Unlike cli, the worker is not a codegen/one-shot console invocation:
+	// it keeps the image's 512M memory_limit default and never needs the
+	// vendor/bin PATH prepend (lab-worker calls console by full path).
+	if _, ok := worker.Environment["LAB_PHP_MEMORY_LIMIT"]; ok {
+		t.Errorf("worker must not set LAB_PHP_MEMORY_LIMIT (keeps the image's 512M default): %v", worker.Environment)
+	}
+	if len(worker.DependsOn) == 0 {
+		t.Errorf("worker must depend_on the sidecars")
+	}
+	if len(worker.Networks) != 1 || worker.Networks[0] != "default" {
+		t.Errorf("worker networks = %v, want [default]", worker.Networks)
+	}
+	if worker.Restart != "unless-stopped" {
+		t.Errorf("worker restart = %q, want unless-stopped", worker.Restart)
+	}
+	// Same inherited-healthcheck wedge as cli (Task 8 smoke finding): the
+	// worker has nothing on :80 to probe, so it must not inherit AppImage's
+	// baked web healthcheck.
+	if worker.Healthcheck == nil || strings.Join(worker.Healthcheck.Test, " ") != "NONE" {
+		t.Errorf("worker healthcheck = %+v, want disabled (test: [NONE])", worker.Healthcheck)
+	}
+
 	yves, ok := svcs["app-yves-eu"]
 	if !ok {
 		t.Fatalf("app-yves-eu missing: %v", keys(svcs))
@@ -123,6 +165,14 @@ func TestAppServiceNames_SortedAppSlugsOnly(t *testing.T) {
 		}
 		if i > 0 && names[i-1] >= n {
 			t.Errorf("names not sorted: %v", names)
+		}
+	}
+	// worker (like cli) has no HTTP endpoint to health-wait on and no
+	// SIGUSR1 reload path — it must never leak into the app-service list
+	// Task 6 uses to wait for health.
+	for _, n := range names {
+		if n == "worker" || n == "cli" {
+			t.Errorf("AppServiceNames must exclude %q", n)
 		}
 	}
 }

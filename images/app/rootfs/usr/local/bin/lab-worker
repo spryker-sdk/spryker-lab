@@ -1,0 +1,69 @@
+#!/bin/sh
+# Spryker Lab worker-image supervisor. Runs as PID 1 of the `worker` compose
+# service (Task 2): the same AppImage as the app/cli services, invoked with
+# `command: ["lab-worker"]` instead of a served front-controller.
+#
+#   1. Runs `console queue:worker:start` in a restart loop: some queue
+#      configs make the command return once its queues go idle-empty rather
+#      than blocking forever, so the *loop* is the actual supervisor, not
+#      the console command itself.
+#   2. Starts supercronic against the generated crontab in the background,
+#      if the crontab exists. Task 3 emits it at /etc/lab/crontab; its
+#      absence here (this image predates Task 3, or a deploy has no cron
+#      jobs) is expected, not an error.
+#   3. Forwards TERM to both children so `docker compose stop` shuts the
+#      container down promptly.
+#
+# `set -eu` is in effect, but the queue loop must survive the console
+# command's non-zero/idle exits without tripping errexit and killing the
+# whole supervisor — every place that can fail as part of the normal restart
+# cycle is deliberately wrapped in an `||`/`if` guard; only a genuinely fatal
+# setup error (e.g. a typo in this script) should hit set -e's default exit.
+set -eu
+
+CONSOLE=/app/vendor/bin/console
+CRONTAB=/etc/lab/crontab
+
+queue_pid=""
+cron_pid=""
+
+# TERM/INT handler: forward to whichever children are currently running.
+# Traps only run between foreground commands in POSIX sh, which is exactly
+# why the queue command below is backgrounded and joined with `wait` rather
+# than run in the foreground directly — `wait` is interruptible, so the
+# signal is handled immediately instead of only after the child exits on
+# its own.
+term_handler() {
+    echo "lab-worker: received TERM/INT, forwarding to children" >&2
+    [ -n "$queue_pid" ] && kill -TERM "$queue_pid" 2>/dev/null || true
+    [ -n "$cron_pid" ] && kill -TERM "$cron_pid" 2>/dev/null || true
+    exit 0
+}
+trap term_handler TERM INT
+
+if [ -e "$CRONTAB" ]; then
+    supercronic "$CRONTAB" &
+    cron_pid=$!
+    echo "lab-worker: supercronic started (pid $cron_pid) against $CRONTAB" >&2
+else
+    echo "lab-worker: no crontab at $CRONTAB, skipping supercronic (scheduler not generated for this deploy)" >&2
+fi
+
+echo "lab-worker: starting queue:worker:start supervisor loop" >&2
+
+while true; do
+    "$CONSOLE" queue:worker:start &
+    queue_pid=$!
+    # `wait <pid> || status=$?` is an OR list: under `set -e` a failing
+    # first command in such a list does not trip errexit, and the second
+    # command (a plain assignment, which always succeeds) still runs and
+    # captures the real exit status for the log line below. A bare `wait
+    # "$queue_pid"` here would instead kill this whole script — and the
+    # container with it — the first time the console command exits non-zero
+    # or idle.
+    status=0
+    wait "$queue_pid" || status=$?
+    queue_pid=""
+    echo "lab-worker: queue:worker:start exited (status $status), restarting in 1s" >&2
+    sleep 1
+done
