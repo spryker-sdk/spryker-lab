@@ -31,6 +31,7 @@ read-only at `/app`.
 | `LAB_XDEBUG` | `off` | `on`/`off` — toggles Xdebug at start (no rebuild). Xdebug ships loaded-but-mode-off via `zz-lab-xdebug.ini`; `LAB_XDEBUG=on` writes `xdebug.mode=debug`. |
 | `LAB_XDEBUG_CLIENT_HOST` | auto (`host.docker.internal`, else default gateway) | IDE debug host. |
 | `LAB_XDEBUG_CLIENT_PORT` | `9003` | IDE debug port. |
+| `LAB_PHP_MEMORY_LIMIT` | `512M` | PHP `memory_limit`, written to `zz-lab-memory.ini` at start (no rebuild). PHP's built-in 128M default is too small for Spryker; web containers keep the 512M default, the cli service sets `-1` (unlimited) for console codegen like `transfer:generate`. |
 | `APPLICATION_ENV` | (required) | e.g. `docker.dev`. |
 | `APPLICATION_STORE` | (required) | e.g. `DE`. |
 | `APPLICATION_CODE_BUCKET` | (required) | e.g. `DE`. |

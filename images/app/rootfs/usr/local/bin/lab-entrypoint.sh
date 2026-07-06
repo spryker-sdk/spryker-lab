@@ -47,6 +47,14 @@ EOF
         ;;
 esac
 
+# PHP memory limit: PHP's built-in 128M default is too small for Spryker (web
+# pages and especially console codegen). Web containers default to 512M; the
+# cli service overrides via LAB_PHP_MEMORY_LIMIT (-1 = unlimited for codegen).
+cat > /usr/local/etc/php/conf.d/zz-lab-memory.ini <<EOF
+; Managed by lab-entrypoint.sh (LAB_PHP_MEMORY_LIMIT).
+memory_limit=${LAB_PHP_MEMORY_LIMIT:-512M}
+EOF
+
 /usr/local/bin/lab-render-caddyfile.sh
 
 # Chain through the base image's shim: it maps a leading --flag argv to
