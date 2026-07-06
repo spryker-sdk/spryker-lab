@@ -224,7 +224,41 @@ From `docs/plans/README.md` "Open verification items" (kept current):
 - **RabbitMQ-mgmt fallback baseline** (Phase-0 carry): re-run on a clean host.
 - Spike G (pre-Phase-2): FrankenPHP per-site `env` may collapse the 9-process fan-out.
 
-### 4.4 Housekeeping / decisions for René
+### 4.4 Beyond Phase 1 — the designed roadmap (no plans written yet)
+
+`docs/design.md` §Phasing defines three more phases. None has an implementation plan
+yet — each gets one authored the same way as 1a–1f (spec → plan with binding
+amendments → subagent-driven build) when its turn comes. Do NOT start these before
+Phase 1 (incl. 1d) is merged; several 1c/1e decisions were explicitly shaped as
+"MVP now, hardened in Phase 2".
+
+- **Phase 2 — multi-worktree at scale.** Thin front-proxy + N parallel worktree
+  stacks + self-registration. Committed design decisions waiting here:
+  - the `<project>-<slug>` network-alias scheme on `lab-shared` so parallel
+    worktrees never collide on service names (1c amendment 2 explicitly parked it);
+  - proxy self-registration beyond the current single-fragment reload;
+  - **Spike G first** (pre-work, ~30 min, listed in plans/README open items):
+    FrankenPHP per-site `env` on `php_server` may collapse the 9-process-per-worktree
+    fan-out into fewer processes — it decides the container/port arithmetic
+    (≈8 app processes × N worktrees) before any Phase-2 plan is written;
+  - Linux dev-host leg (btrfs/xfs reflink CoW for snapshots — the APFS `cp -c`
+    equivalent; carried from the Phase-0 decision).
+- **Phase 3 — CI.** The `ci` profile + matrix (alpine/debian base, postgres/mariadb,
+  DMS on/off, PHP versions) + the golden-snapshot CI restore (budget-gated FULL COPY,
+  `RESTORE_SECONDS ≤ 120` gate, baked image-layer transport — ext4 runners have no
+  reflink) + at least one lane still running real DockerSDK as a prod-compat guard.
+  The digest format-lock manifest (1c/1d) is the input contract here.
+- **Phase 4 — opt-in extras.** FrankenPHP worker mode (needs the freshness story
+  re-checked — worker mode holds code in memory), LavinMQ-under-real-publish-traffic
+  validation (+ the RabbitMQ-mgmt fallback baseline re-run on a clean host, carried
+  since Phase 0), e2e/ChromeDriver profile, dev GUIs behind compose profiles
+  (Swagger-UI, Redis-Commander, dashboard — the DockerSDK-parity gap list at the
+  bottom of design.md).
+- **Adoption/rollout (no phase number, decide with the team):** vendoring the `lab`
+  binary/repo into suite the way docker-sdk is vendored; developer docs; migration
+  guidance from docker-sdk workflows.
+
+### 4.5 Housekeeping / decisions for René
 
 - Merge train: review PR #1 → merge → retarget #2 → … (#2 carries the post-review 1b
   image fixes; re-review its delta). Flip drafts to ready as reviewed.
