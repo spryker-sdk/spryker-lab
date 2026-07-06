@@ -62,6 +62,12 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	if cli.Environment["PATH"] != wantPath {
 		t.Errorf("cli.Environment[PATH] = %q, want %q", cli.Environment["PATH"], wantPath)
 	}
+	// PHP's 128M default (unset -> the app image's 512M default) is too small
+	// for console codegen like transfer:generate; the cli service lifts it to
+	// unlimited (smoke finding, Task 8).
+	if cli.Environment["LAB_PHP_MEMORY_LIMIT"] != "-1" {
+		t.Errorf("cli.Environment[LAB_PHP_MEMORY_LIMIT] = %q, want -1 (unlimited for codegen)", cli.Environment["LAB_PHP_MEMORY_LIMIT"])
+	}
 	// Verify suite mount at /app
 	if len(cli.Volumes) == 0 {
 		t.Fatal("cli.Volumes is empty, want ${SUITE_DIR:-../suite}:/app")

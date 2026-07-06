@@ -55,6 +55,12 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if cli.Environment["PATH"] != wantCliPath {
 		t.Errorf("cli PATH = %q, want %q", cli.Environment["PATH"], wantCliPath)
 	}
+	// The 1b image's entrypoint defaults PHP's memory_limit to 512M, too small
+	// for console codegen like transfer:generate; the cli service lifts it to
+	// unlimited via LAB_PHP_MEMORY_LIMIT (smoke finding, Task 8).
+	if cli.Environment["LAB_PHP_MEMORY_LIMIT"] != "-1" {
+		t.Errorf("cli LAB_PHP_MEMORY_LIMIT = %q, want -1", cli.Environment["LAB_PHP_MEMORY_LIMIT"])
+	}
 	yves, ok := svcs["app-yves-eu"]
 	if !ok {
 		t.Fatalf("app-yves-eu missing: %v", keys(svcs))

@@ -101,6 +101,9 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	// finding, Task 8). Prepend vendor/bin to the AppImage's default PATH;
 	// the tail mirrors the app image's default PATH.
 	cliEnv["PATH"] = "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	// Console codegen like transfer:generate needs unbounded memory; web
+	// services keep the image's 512M default (smoke finding, Task 8).
+	cliEnv["LAB_PHP_MEMORY_LIMIT"] = "-1"
 	out["cli"] = composeService{
 		Image:       AppImage,
 		Command:     []string{"sleep", "infinity"},

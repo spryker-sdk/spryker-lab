@@ -711,6 +711,7 @@ services:
         environment:
             APPLICATION_ENV: docker.dev
             APPLICATION_STORE: DE
+            LAB_PHP_MEMORY_LIMIT: "-1"
             PATH: /app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             SPRYKER_BE_HOST: app-backoffice-eu
             SPRYKER_BE_PORT: "80"
