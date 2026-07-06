@@ -95,6 +95,12 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	for k, v := range shared {
 		cliEnv[k] = v
 	}
+	// docker exec inherits the container env, not a login shell — without
+	// this, none of the ~45 suite vendor/bin binaries (console, codecept,
+	// spryker-ci, glue, ...) resolve on `lab exec` / `lab console` (smoke
+	// finding, Task 8). Prepend vendor/bin to the AppImage's default PATH;
+	// the tail mirrors the app image's default PATH.
+	cliEnv["PATH"] = "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	out["cli"] = composeService{
 		Image:       AppImage,
 		Command:     []string{"sleep", "infinity"},

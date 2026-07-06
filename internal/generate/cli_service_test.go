@@ -54,6 +54,14 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	if cli.Environment["SPRYKER_DB_HOST"] != "database" {
 		t.Errorf("cli.Environment[SPRYKER_DB_HOST] = %q, want database (shared reconciled env)", cli.Environment["SPRYKER_DB_HOST"])
 	}
+	// `docker compose exec` inherits only the container env, not a login
+	// shell, so the suite's ~45 vendor/bin binaries (console, codecept,
+	// spryker-ci, glue, ...) never resolve unless PATH prepends vendor/bin
+	// (smoke finding, Task 8).
+	wantPath := "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	if cli.Environment["PATH"] != wantPath {
+		t.Errorf("cli.Environment[PATH] = %q, want %q", cli.Environment["PATH"], wantPath)
+	}
 	// Verify suite mount at /app
 	if len(cli.Volumes) == 0 {
 		t.Fatal("cli.Volumes is empty, want ${SUITE_DIR:-../suite}:/app")

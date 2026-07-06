@@ -47,6 +47,14 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if cli.Healthcheck == nil || strings.Join(cli.Healthcheck.Test, " ") != "NONE" {
 		t.Errorf("cli healthcheck = %+v, want disabled (test: [NONE])", cli.Healthcheck)
 	}
+	// `docker compose exec` inherits only the container env, not a login
+	// shell — without a PATH override, none of the suite's vendor/bin
+	// binaries (console, codecept, spryker-ci, ...) resolve (smoke finding,
+	// Task 8).
+	wantCliPath := "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	if cli.Environment["PATH"] != wantCliPath {
+		t.Errorf("cli PATH = %q, want %q", cli.Environment["PATH"], wantCliPath)
+	}
 	yves, ok := svcs["app-yves-eu"]
 	if !ok {
 		t.Fatalf("app-yves-eu missing: %v", keys(svcs))

@@ -711,6 +711,7 @@ services:
         environment:
             APPLICATION_ENV: docker.dev
             APPLICATION_STORE: DE
+            PATH: /app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             SPRYKER_BE_HOST: app-backoffice-eu
             SPRYKER_BE_PORT: "80"
             SPRYKER_BROKER_API_HOST: broker
