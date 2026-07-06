@@ -23,8 +23,10 @@ func fixtureConfig(t *testing.T) *deploy.Config {
 // TestInitPlan_Golden pins the exact ordered method/path/body list InitPlan
 // builds from the fixture deploy file: vhost "eu-docker" (the fixture's EU
 // region broker namespace), user "spryker"/"secret" (the fixture's
-// services.broker.api creds) tagged "management" (untagged users get 401
-// from the mgmt HTTP API — live finding; see InitPlan), and full permissions
+// services.broker.api creds) tagged "administrator" (untagged users get 401
+// from the mgmt HTTP API, and a management-tagged user gets 403 on the
+// permission-set the Spryker install runs as this user — live findings; see
+// InitPlan), and full permissions
 // for that user on that vhost. Any change here is a contract change other
 // code (cmd/lab's wiring, a future host-published-port Init caller) would
 // need to know about.
@@ -34,7 +36,7 @@ func TestInitPlan_Golden(t *testing.T) {
 
 	want := []HTTPCall{
 		{Method: http.MethodPut, Path: "/api/vhosts/eu-docker", Body: "", Desc: `create vhost "eu-docker"`},
-		{Method: http.MethodPut, Path: "/api/users/spryker", Body: `{"password":"secret","tags":"management"}`, Desc: `create user "spryker"`},
+		{Method: http.MethodPut, Path: "/api/users/spryker", Body: `{"password":"secret","tags":"administrator"}`, Desc: `create user "spryker"`},
 		{Method: http.MethodPut, Path: "/api/permissions/eu-docker/spryker", Body: `{"configure":".*","write":".*","read":".*"}`, Desc: `grant permissions for "spryker" on vhost "eu-docker"`},
 	}
 
@@ -64,19 +66,20 @@ func fakeMgmtServer(user, pass string, calls *[]string, statusFor func(method, p
 }
 
 // TestInit_FirstRun_AllCreated proves the happy path: every call
-// authenticates as the bootstrap guest account and a 201 (created) response
+// authenticates as the broker API admin user and a 201 (created) response
 // is treated as success.
 func TestInit_FirstRun_AllCreated(t *testing.T) {
 	cfg := fixtureConfig(t)
 	plan := InitPlan(cfg)
+	user, pass := cfg.Services.Broker.API.Username, cfg.Services.Broker.API.Password
 
 	var calls []string
-	srv := fakeMgmtServer(BootstrapUsername, BootstrapPassword, &calls, func(string, string) int {
+	srv := fakeMgmtServer(user, pass, &calls, func(string, string) int {
 		return http.StatusCreated
 	})
 	defer srv.Close()
 
-	if err := Init(srv.URL, srv.Client(), plan); err != nil {
+	if err := Init(srv.URL, user, pass, srv.Client(), plan); err != nil {
 		t.Fatalf("Init() = %v, want nil", err)
 	}
 	if len(calls) != len(plan) {
@@ -95,14 +98,15 @@ func TestInit_FirstRun_AllCreated(t *testing.T) {
 func TestInit_ConflictStatus_TreatedAsSuccess(t *testing.T) {
 	cfg := fixtureConfig(t)
 	plan := InitPlan(cfg)
+	user, pass := cfg.Services.Broker.API.Username, cfg.Services.Broker.API.Password
 
 	var calls []string
-	srv := fakeMgmtServer(BootstrapUsername, BootstrapPassword, &calls, func(string, string) int {
+	srv := fakeMgmtServer(user, pass, &calls, func(string, string) int {
 		return http.StatusConflict
 	})
 	defer srv.Close()
 
-	if err := Init(srv.URL, srv.Client(), plan); err != nil {
+	if err := Init(srv.URL, user, pass, srv.Client(), plan); err != nil {
 		t.Fatalf("Init() = %v, want nil (409 already-exists must count as success)", err)
 	}
 	if len(calls) != len(plan) {
@@ -116,16 +120,17 @@ func TestInit_ConflictStatus_TreatedAsSuccess(t *testing.T) {
 func TestInit_Unauthorized_HardFailsNamingCall(t *testing.T) {
 	cfg := fixtureConfig(t)
 	plan := InitPlan(cfg)
+	user, pass := cfg.Services.Broker.API.Username, cfg.Services.Broker.API.Password
 
 	var calls []string
 	// A wrong expected user/pass on the fake server makes every request come
-	// back 401, regardless of the (correct) bootstrap creds Init sends.
+	// back 401, regardless of the (correct) admin creds Init sends.
 	srv := fakeMgmtServer("nobody", "wrong", &calls, func(string, string) int {
 		return http.StatusUnauthorized
 	})
 	defer srv.Close()
 
-	err := Init(srv.URL, srv.Client(), plan)
+	err := Init(srv.URL, user, pass, srv.Client(), plan)
 	if err == nil {
 		t.Fatal("Init() = nil, want an error on 401")
 	}
@@ -143,10 +148,11 @@ func TestInit_Unauthorized_HardFailsNamingCall(t *testing.T) {
 func TestInit_ServerError_HardFailsNamingCall(t *testing.T) {
 	cfg := fixtureConfig(t)
 	plan := InitPlan(cfg)
+	user, pass := cfg.Services.Broker.API.Username, cfg.Services.Broker.API.Password
 
 	var calls []string
 	callCount := 0
-	srv := fakeMgmtServer(BootstrapUsername, BootstrapPassword, &calls, func(string, string) int {
+	srv := fakeMgmtServer(user, pass, &calls, func(string, string) int {
 		callCount++
 		if callCount == 2 {
 			return http.StatusInternalServerError
@@ -155,7 +161,7 @@ func TestInit_ServerError_HardFailsNamingCall(t *testing.T) {
 	})
 	defer srv.Close()
 
-	err := Init(srv.URL, srv.Client(), plan)
+	err := Init(srv.URL, user, pass, srv.Client(), plan)
 	if err == nil {
 		t.Fatal("Init() = nil, want an error on 5xx")
 	}
@@ -178,20 +184,21 @@ func TestCurlArgs_RendersEachCall(t *testing.T) {
 	cfg := fixtureConfig(t)
 	plan := InitPlan(cfg)
 	baseURL := "http://broker:15672"
+	user, pass := cfg.Services.Broker.API.Username, cfg.Services.Broker.API.Password
 
 	const caseTail = `); case "$status" in 2*|409) exit 0;; *) echo "broker mgmt API returned status $status" >&2; exit 1;; esac`
 
-	vhostArgs := CurlArgs(baseURL, BootstrapUsername, BootstrapPassword, plan[0])
+	vhostArgs := CurlArgs(baseURL, user, pass, plan[0])
 	want := []string{"sh", "-c",
-		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'guest:guest' -X 'PUT' 'http://broker:15672/api/vhosts/eu-docker'` + caseTail,
+		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'spryker:secret' -X 'PUT' 'http://broker:15672/api/vhosts/eu-docker'` + caseTail,
 	}
 	if !equalArgs(vhostArgs, want) {
 		t.Errorf("CurlArgs(vhost) = %v, want %v", vhostArgs, want)
 	}
 
-	userArgs := CurlArgs(baseURL, BootstrapUsername, BootstrapPassword, plan[1])
+	userArgs := CurlArgs(baseURL, user, pass, plan[1])
 	wantUser := []string{"sh", "-c",
-		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'guest:guest' -X 'PUT' -H 'Content-Type: application/json' -d '{"password":"secret","tags":"management"}' 'http://broker:15672/api/users/spryker'` + caseTail,
+		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'spryker:secret' -X 'PUT' -H 'Content-Type: application/json' -d '{"password":"secret","tags":"administrator"}' 'http://broker:15672/api/users/spryker'` + caseTail,
 	}
 	if !equalArgs(userArgs, wantUser) {
 		t.Errorf("CurlArgs(user) = %v, want %v", userArgs, wantUser)

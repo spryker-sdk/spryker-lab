@@ -28,13 +28,13 @@ const mgmtBaseURL = "http://broker:15672"
 // (a bare `curl -f` would hard-fail the 409 and break idempotent re-`up`).
 // Like stack's own *Args helpers, it is a pure function so the exact argv is
 // unit-testable without Docker.
-func brokerInitArgs(project, outDir string, call broker.HTTPCall) []string {
+func brokerInitArgs(project, outDir, username, password string, call broker.HTTPCall) []string {
 	argv := []string{
 		"compose", "-p", project,
 		"-f", filepath.Join(outDir, "compose.yml"),
 		"exec", "-T", "cli",
 	}
-	return append(argv, broker.CurlArgs(mgmtBaseURL, broker.BootstrapUsername, broker.BootstrapPassword, call)...)
+	return append(argv, broker.CurlArgs(mgmtBaseURL, username, password, call)...)
 }
 
 // runBrokerInit provisions the broker vhost/user/permissions (broker.InitPlan,
@@ -48,8 +48,14 @@ func brokerInitArgs(project, outDir string, call broker.HTTPCall) []string {
 // --no-broker-init flag is the only way to skip this function being called
 // at all; once called, any failure here fails `lab up`.
 func runBrokerInit(cfg *deploy.Config, project, outDir string, stdin io.Reader, stdout, stderr io.Writer) error {
+	// broker-init authenticates as the deploy file's broker API user, which the
+	// broker service provisions as a remote-capable administrator at boot via
+	// RABBITMQ_DEFAULT_USER/PASS (see internal/generate compose.go and the
+	// bootstrap-auth note in internal/broker).
+	user := cfg.Services.Broker.API.Username
+	pass := cfg.Services.Broker.API.Password
 	for _, call := range broker.InitPlan(cfg) {
-		if err := runCmd("docker", brokerInitArgs(project, outDir, call)...); err != nil {
+		if err := runCmd("docker", brokerInitArgs(project, outDir, user, pass, call)...); err != nil {
 			return fmt.Errorf("broker init: %s: %w", call.Desc, err)
 		}
 	}

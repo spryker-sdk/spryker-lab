@@ -16,16 +16,16 @@ import (
 	"spryker-lab/internal/deploy"
 )
 
-// BootstrapUsername/BootstrapPassword are the image's initial account:
-// LavinMQ 2.0 ignores LAVINMQ_DEFAULT_USER/LAVINMQ_DEFAULT_PASSWORD and always
-// boots a "guest" account with remote access permitted (verified against the
-// running stack — Spike C), so InitPlan's calls (including creating the real
-// "spryker" application user) must authenticate as guest/guest, never as the
-// user being created.
-const (
-	BootstrapUsername = "guest"
-	BootstrapPassword = "guest"
-)
+// Bootstrap auth: broker-init's calls authenticate as the deploy file's broker
+// API user (Init/CurlArgs take the creds as parameters). RabbitMQ restricts its
+// built-in "guest" account to loopback, so it can't be used to bootstrap over
+// the compose network; instead the broker service boots with
+// RABBITMQ_DEFAULT_USER/PASS set to these same API creds (see
+// internal/generate compose.go), which creates that user as a remote-capable
+// administrator on first boot. broker-init then authenticates as it to create
+// the vhost and grant permissions — including PUT /api/permissions, which the
+// administrator tag is required for (a management-only user 403s; live finding
+// — see InitPlan). PUT on the already-existing user is idempotent.
 
 // HTTPCall is one idempotent mgmt-API request. Path is relative (e.g.
 // "/api/vhosts/eu-docker") so InitPlan stays baseURL-agnostic — Init and
@@ -68,17 +68,22 @@ func InitPlan(cfg *deploy.Config) []HTTPCall {
 		{
 			Method: http.MethodPut,
 			Path:   "/api/users/" + username,
-			// "management" tag: RabbitMQ-compatible mgmt APIs deny HTTP
-			// access to untagged users regardless of password — an empty
-			// tags string yields an AMQP-only user whose every mgmt-API
-			// request 401s (live finding on the running LavinMQ: queue:setup
-			// over AMQP worked, but `curl -u spryker:secret
-			// .../api/queues/eu-docker` failed until the tag was added).
-			// "management" is the least-privileged tag that unlocks the HTTP
-			// API; AMQP is unaffected either way. PUT on an existing user
-			// updates it, so an idempotent re-`up` heals stacks provisioned
-			// tagless.
-			Body: fmt.Sprintf(`{"password":%q,"tags":"management"}`, password),
+			// "administrator" tag: RabbitMQ-compatible mgmt APIs gate HTTP
+			// access by tag, not just password. Two live findings on the
+			// running LavinMQ set this floor: (1) an untagged user's every
+			// mgmt-API request 401s (queue:setup over AMQP worked, but
+			// `curl -u spryker:secret .../api/queues/eu-docker` failed until a
+			// tag was added), and (2) the "management" tag only unlocks
+			// *read* access — Spryker's own install runs
+			// `console queue:permission:set`, which does
+			// `PUT /api/permissions/<vhost>/spryker` **as this user**, and a
+			// management-tagged user gets 403 access_refused on it. Only
+			// "administrator" can administer permissions over the HTTP API, so
+			// the single spryker/secret pair that serves both AMQP and the
+			// mgmt API must carry it. AMQP is unaffected by the tag either way.
+			// PUT on an existing user updates it, so an idempotent re-`up`
+			// heals stacks provisioned with a lower (or absent) tag.
+			Body: fmt.Sprintf(`{"password":%q,"tags":"administrator"}`, password),
 			Desc: fmt.Sprintf("create user %q", username),
 		},
 		{
@@ -90,25 +95,24 @@ func InitPlan(cfg *deploy.Config) []HTTPCall {
 	}
 }
 
-// Init executes plan's calls in order against baseURL, authenticating as the
-// bootstrap guest account (see BootstrapUsername/BootstrapPassword). A 2xx
-// response is success; a 409 ("already exists"-style conflict some broker
-// mgmt-API versions use for a duplicate resource) is ALSO success, since
-// every call here is idempotent by design — re-running `lab up` against an
-// already-provisioned broker must never fail. Anything else (in particular
-// 401 — bad bootstrap credentials — and 5xx) is a hard error naming the call
-// that failed, since a stack without its vhost/user/permissions is not
-// usable.
-func Init(baseURL string, client *http.Client, plan []HTTPCall) error {
+// Init executes plan's calls in order against baseURL, authenticating as
+// username/password (the broker API admin user; see the bootstrap-auth note
+// above). A 2xx response is success; a 409 ("already exists"-style conflict
+// some broker mgmt-API versions use for a duplicate resource) is ALSO success,
+// since every call here is idempotent by design — re-running `lab up` against
+// an already-provisioned broker must never fail. Anything else (in particular
+// 401 — bad credentials — and 5xx) is a hard error naming the call that
+// failed, since a stack without its vhost/user/permissions is not usable.
+func Init(baseURL, username, password string, client *http.Client, plan []HTTPCall) error {
 	for _, call := range plan {
-		if err := doCall(baseURL, client, call); err != nil {
+		if err := doCall(baseURL, username, password, client, call); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func doCall(baseURL string, client *http.Client, call HTTPCall) error {
+func doCall(baseURL, username, password string, client *http.Client, call HTTPCall) error {
 	var body io.Reader
 	if call.Body != "" {
 		body = bytes.NewBufferString(call.Body)
@@ -117,7 +121,7 @@ func doCall(baseURL string, client *http.Client, call HTTPCall) error {
 	if err != nil {
 		return fmt.Errorf("%s: build request: %w", call.Desc, err)
 	}
-	req.SetBasicAuth(BootstrapUsername, BootstrapPassword)
+	req.SetBasicAuth(username, password)
 	if call.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

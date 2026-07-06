@@ -58,8 +58,8 @@ func TestRun_Up_BrokerInit_RunsCurlCallsThenQueueSetup(t *testing.T) {
 		if !strings.Contains(got, frag) {
 			t.Errorf("brokerCalls[%d] = %q, want it to target %q", i, got, frag)
 		}
-		if !strings.Contains(got, "guest:guest") {
-			t.Errorf("brokerCalls[%d] = %q, want bootstrap guest:guest basic auth", i, got)
+		if !strings.Contains(got, "spryker:secret") {
+			t.Errorf("brokerCalls[%d] = %q, want broker API admin (spryker:secret) basic auth", i, got)
 		}
 	}
 

@@ -13,7 +13,7 @@ generates and drives a Docker Compose stack for a Spryker suite checkout:
 - One FrankenPHP **app image** (`spryker-lab/app:local`, Alpine) serves all Spryker
   entry-points; one container per entry-point, selected by `LAB_ENTRYPOINT`.
 - Stock sidecars: MariaDB 11.8, two Valkey (session + key-value, never collapsed),
-  LavinMQ 2.0.0, OpenSearch 1.3.20, Mailpit.
+  RabbitMQ 4.1 (management, alpine), OpenSearch 1.3.20, Mailpit.
 - A thin always-up Caddy front-proxy terminates TLS (`local_certs`) and Host-routes
   `*.spryker.local` to per-worktree stacks.
 - `lab generate / up / down / trust / exec / console / cli / testing / jobs / assets`.
@@ -96,10 +96,13 @@ warn-only). cmd/lab derives the exec project like `up` (`stack.ProjectName(wd)`)
 
 **1f — Tasks 1–4 BUILT + task-reviewed (approved); acceptances partially run:**
 - **Task 1 broker-init** (`internal/broker` + `cmd/lab/broker_init.go`): idempotent
-  `PUT vhost eu-docker / user spryker (tags:"management") / permissions .*` via the
-  LavinMQ mgmt API (rendered as `docker compose exec -T cli sh -c 'curl…'` with a
-  2xx|409-tolerant status check + `shQuote`), then `console queue:setup`;
-  `--no-broker-init`. **Acceptance PASSED live: 200 + 176 queues, idempotent re-up.**
+  `PUT vhost eu-docker / user spryker (tags:"administrator") / permissions .*` via the
+  RabbitMQ mgmt API (rendered as `docker compose exec -T cli sh -c 'curl…'` with a
+  2xx|409-tolerant status check + `shQuote`), authenticating as the admin the broker
+  provisions at boot via `RABBITMQ_DEFAULT_USER/PASS`, then `console queue:setup`;
+  `--no-broker-init`. **Acceptance PASSED live on RabbitMQ: 200 + 176 queues, admin
+  user, idempotent re-up.** (Broker switched LavinMQ→RabbitMQ during finalization —
+  see §5.4.)
 - **Task 2 worker**: `lab-worker` POSIX-sh supervisor (restart loop around
   `console queue:worker:start`; background supercronic if `/etc/lab/crontab` exists;
   TERM fan-out), `worker` compose service (512M default, healthcheck NONE, restart
@@ -152,18 +155,39 @@ a background subagent — 600 s stream watchdog kills silent steps).
    cd ~/www/spryker-lab/images/app && docker build -t spryker-lab/app:local -f Dockerfile.alpine .
    docker run --rm --entrypoint composer spryker-lab/app:local --version   # must print Composer 2.x
    ```
-2. **Recreate the stack + run the full install** (also the 1d snapshot-build prep):
+2. **Recreate the stack + run the full install** (also the 1d snapshot-build prep).
+   ⚠️ **The original handover here was wrong** — `install -r development` does NOT work
+   for lab, and there very much IS a `docker` recipe. Corrected, verified invocation:
    ```bash
    export SUITE_DIR=~/www/suite/.claude/worktrees/spryker-lab-1c-smoke \
           LAB_PROXY_HTTP_PORT=8880 LAB_PROXY_HTTPS_PORT=8443
    cd ~/www/spryker-lab && go build -o /tmp/lab ./cmd/lab
    /tmp/lab up --deploy "$SUITE_DIR/deploy.dev.yml" --out /tmp/lab-smoke-out
-   /tmp/lab exec --out /tmp/lab-smoke-out --store DE -- install -r development < /dev/null
+   # docker recipe (NOT development) — dev-relevant sections only, node-frontend &
+   # jenkins-scheduler sections omitted (lab builds assets via the node:24 service,
+   # replaces Jenkins with supercronic):
+   /tmp/lab exec --out /tmp/lab-smoke-out --store DE -- \
+     install -r docker -s build -s build-development \
+       -s init-storages-per-store -s init-storages-per-region -s demodata -s acl < /dev/null
    echo "install_exit=$?"        # CHECK THE EXIT CODE DIRECTLY — never through `| tail`
    ```
-   Expected: exit 0, ~20–60 min. Recipe is `development` (this suite has no docker.*
-   recipe). If it fails mid-section, `install -r development -s <section>` resumes
-   per section.
+   **Why `docker`, not `development`:** `development.yml`'s `env:` forces
+   `APPLICATION_ENV=development`, for which the suite ships NO `config_default-development.php`
+   — so only bare `config_default.php` loads and the whole docker.dev overlay is missing.
+   `docker.yml` sets no APPLICATION_ENV, so it inherits lab exec's `docker.dev` (the same
+   env the app containers run) → the right config chain loads.
+   **Prereq — OAuth config seed (until lab automates it):** the suite defines
+   `OAUTH_CLIENT_IDENTIFIER/_SECRET`, the OAuth key paths and `ENCRYPTION_KEY` only in
+   `config/Shared/common/config_oauth.php`, which is `require`d **only** by
+   `config_default-ci.php`. A docker.dev install therefore aborts in `setup:init-db`'s
+   Oauth installer. Mirror that file's auth block into the worktree's gitignored
+   `config/Shared/config_local.php` (loads last, every env) — this repo's build did exactly
+   that. **Lab should generate/seed this itself (open follow-up).** This is *why* a fresh
+   dev install isn't the normal Spryker path — dev restores a CI-built dump (Phase 1d).
+   **Timeouts under load:** the docker recipe sets no `command-timeout` (framework default
+   600 s). `open-telemetry:generate` in `build` runs ~long and tips over 600 s when machine
+   load is high (Bitdefender, G1). Re-run once load settles (`uptime`); the command itself
+   is fine. If it fails mid-section, re-run with the same `-s` set (idempotent).
 3. **Task 2 acceptance — P&S drains without manual worker start** [STACK]:
    ```bash
    /tmp/lab exec --out /tmp/lab-smoke-out --store DE -- console publish:trigger-events < /dev/null
@@ -249,9 +273,10 @@ Phase 1 (incl. 1d) is merged; several 1c/1e decisions were explicitly shaped as
   reflink) + at least one lane still running real DockerSDK as a prod-compat guard.
   The digest format-lock manifest (1c/1d) is the input contract here.
 - **Phase 4 — opt-in extras.** FrankenPHP worker mode (needs the freshness story
-  re-checked — worker mode holds code in memory), LavinMQ-under-real-publish-traffic
-  validation (+ the RabbitMQ-mgmt fallback baseline re-run on a clean host, carried
-  since Phase 0), e2e/ChromeDriver profile, dev GUIs behind compose profiles
+  re-checked — worker mode holds code in memory), a possible LavinMQ revisit as a
+  leaner broker *if* its mgmt-API `messages_ready` gap is worked around (dropped as the
+  MVP broker during Phase-1 finalization — see §5.4; RabbitMQ 4.1-management is now the
+  baseline), e2e/ChromeDriver profile, dev GUIs behind compose profiles
   (Swagger-UI, Redis-Commander, dashboard — the DockerSDK-parity gap list at the
   bottom of design.md).
 - **Adoption/rollout (no phase number, decide with the team):** vendoring the `lab`
@@ -308,14 +333,26 @@ Phase 1 (incl. 1d) is merged; several 1c/1e decisions were explicitly shaped as
 | `cli` | AppImage | sleep infinity | NONE | default | PATH prepends `/app/vendor/bin`; `LAB_PHP_MEMORY_LIMIT=-1` |
 | `worker` | AppImage | lab-worker | NONE | default | crontab `:ro` at /etc/lab/crontab; restart unless-stopped; 512M |
 | `assets` | node:24 | sh -c "npm ci && npm run yves && npm run zed && npm run mp:build" | — | default | profile `build`, one-shot |
-| sidecars | pinned | stock | stock | default | mariadb:11.8, valkey ×2, lavinmq 2.0.0, opensearch 1.3.20, mailpit |
+| sidecars | pinned | stock | stock | default | mariadb:11.8, valkey ×2, rabbitmq:4.1-management-alpine, opensearch 1.3.20, mailpit |
 | `lab-front-proxy` (own compose) | caddy:2-alpine | stock | — | lab-shared (external) | `/etc/caddy/Caddyfile`; host ports via LAB_PROXY_*_PORT |
 
 ### 5.4 Broker contract
-- Vhost/namespace `eu-docker`, user `spryker`/`secret` **with `tags:"management"`**
-  (empty tags = AMQP-only; the mgmt HTTP API 401s). LavinMQ ignores
-  `LAVINMQ_DEFAULT_USER/PASSWORD` and boots remote-permitted `guest` — bootstrap auth
-  is guest. `SPRYKER_BROKER_CONNECTIONS` inner object must carry
+- **Broker is RabbitMQ 4.1-management (alpine), NOT LavinMQ.** Phase-0 kept LavinMQ
+  as the MVP gated on Phase-1 validation; validation failed it: LavinMQ's mgmt-API
+  queue JSON omits `messages_ready` (it uses `ready`), so the stock install's
+  `queue:queue:purge-all` (and the RabbitMq queue message-checker, via `QueueInfo`)
+  throws `Undefined array key "messages_ready"`. RabbitMQ returns the field. Core AMQP
+  publish/consume was unaffected either way; this was purely the mgmt-API Manager path.
+- Vhost/namespace `eu-docker`, user `spryker`/`secret` **with `tags:"administrator"`**
+  (empty tags = AMQP-only, the mgmt HTTP API 401s; `management` only unlocks *read* —
+  the stock install's `queue:permission:set` does `PUT /api/permissions/…` as this user
+  and 403s without `administrator`). RabbitMQ restricts its built-in `guest` to
+  loopback, so broker-init can't bootstrap as guest over the compose network; the
+  broker service instead boots with `RABBITMQ_DEFAULT_USER/PASS`=`spryker`/`secret`
+  (creating that admin, remote-capable, on first boot — every `lab up`, no persistent
+  volume) and broker-init authenticates as it. Needs a `rabbitmq-diagnostics
+  check_port_connectivity` healthcheck (RabbitMQ ships no baked HEALTHCHECK; LavinMQ
+  did). `SPRYKER_BROKER_CONNECTIONS` inner object must carry
   `RABBITMQ_{HOST,PORT,USERNAME,PASSWORD,VIRTUAL_HOST}` (bare RabbitMqEnv constant
   names; empty `{}` causes undefined-key warnings). Mgmt port 15672 is intentionally
   NOT host-published — reach it via `docker compose exec cli curl`.

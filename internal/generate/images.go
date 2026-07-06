@@ -9,10 +9,15 @@ import (
 	"strings"
 )
 
-// Pinned sidecar images (Phase-0 decisions). Broker substitutes LavinMQ for the
-// deploy file's declared RabbitMQ, on the same AMQP 0-9-1 + management-API contract.
+// Pinned sidecar images (Phase-0 decisions). Broker uses RabbitMQ-with-
+// management (Phase-0's designated fallback, adopted on Phase-1 validation):
+// LavinMQ's mgmt-API queue JSON omits the `messages_ready` field Spryker's
+// queue Manager reads (QueueInfo → `queue:queue:purge-all`, the RabbitMq queue
+// message-checker), so LavinMQ boots but can't complete the stock install's
+// queue admin. RabbitMQ 4.1 returns the field and passes the install unmodified
+// on the same AMQP 0-9-1 + management-API contract.
 const (
-	BrokerImage        = "cloudamqp/lavinmq:2.0.0"
+	BrokerImage        = "rabbitmq:4.1-management-alpine"
 	SessionImage       = "valkey/valkey:8-alpine"
 	KeyValueStoreImage = "valkey/valkey:8-alpine"
 	SearchImage        = "opensearchproject/opensearch:1.3.20"

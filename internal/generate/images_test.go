@@ -111,7 +111,7 @@ func TestParseDigestInspectOutput(t *testing.T) {
 }
 
 func TestPinnedImages(t *testing.T) {
-	if BrokerImage != "cloudamqp/lavinmq:2.0.0" {
+	if BrokerImage != "rabbitmq:4.1-management-alpine" {
 		t.Errorf("BrokerImage = %q", BrokerImage)
 	}
 	if SessionImage != "valkey/valkey:8-alpine" || KeyValueStoreImage != "valkey/valkey:8-alpine" {

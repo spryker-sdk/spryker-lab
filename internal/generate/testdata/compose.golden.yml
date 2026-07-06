@@ -715,7 +715,19 @@ services:
         profiles:
             - build
     broker:
-        image: cloudamqp/lavinmq@sha256:df8b6044386825478bcf20ddc0497939f91b0a2f3f0c196e40092848b1527051
+        image: rabbitmq@sha256:072e484f83b03efd3a0a7a9b3925450e144d7ef08ec52e2404c3268c44275172
+        environment:
+            RABBITMQ_DEFAULT_PASS: secret
+            RABBITMQ_DEFAULT_USER: spryker
+        healthcheck:
+            test:
+                - CMD
+                - rabbitmq-diagnostics
+                - -q
+                - check_port_connectivity
+            interval: 10s
+            timeout: 10s
+            retries: 15
     cli:
         image: spryker-lab/app:local
         command:

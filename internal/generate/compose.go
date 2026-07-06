@@ -78,6 +78,33 @@ func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
 		},
 		"broker": {
 			Image: BrokerImage,
+			// Boot the application broker user as a remote-capable
+			// administrator: RabbitMQ restricts only the built-in "guest"
+			// account to loopback, so broker-init can't bootstrap over the
+			// compose network as guest the way it did against LavinMQ. Seeding
+			// RABBITMQ_DEFAULT_USER/PASS with the deploy file's broker API creds
+			// creates that user (administrator-tagged, remotely reachable) on
+			// the broker's first boot — which is every `lab up`, since the
+			// broker carries no persistent volume — so broker-init then
+			// authenticates as it to create the vhost, grant permissions, and
+			// declare queues. The vhost itself is left to broker-init (not
+			// RABBITMQ_DEFAULT_VHOST) so provisioning stays broker-agnostic and
+			// matches the 1d snapshot model (broker state re-created on boot).
+			Environment: map[string]string{
+				"RABBITMQ_DEFAULT_USER": c.Services.Broker.API.Username,
+				"RABBITMQ_DEFAULT_PASS": c.Services.Broker.API.Password,
+			},
+			// RabbitMQ ships no baked HEALTHCHECK (LavinMQ did), so add one or
+			// `up --wait` treats the broker as ready the moment the container
+			// starts — before the node and its management listener (:15672,
+			// which broker-init curls) actually accept connections.
+			// check_port_connectivity probes every configured listener,
+			// including the management plugin's, so "healthy" means broker-init
+			// can reach the mgmt API.
+			Healthcheck: &composeHealth{
+				Test:     []string{"CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"},
+				Interval: "10s", Timeout: "10s", Retries: 15,
+			},
 		},
 		"search": {
 			Image: SearchImage,
