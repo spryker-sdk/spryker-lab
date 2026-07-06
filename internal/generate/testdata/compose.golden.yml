@@ -701,6 +701,19 @@ services:
             interval: 5s
             timeout: 3s
             retries: 12
+    assets:
+        image: node@sha256:95d84dddd1ac4c11eda7d6bbc5ea94c30fb1b0b128cb80cf278c73563356ce65
+        command:
+            - sh
+            - -c
+            - npm ci && npm run yves && npm run zed && npm run mp:build
+        volumes:
+            - ${SUITE_DIR:-../suite}:/app
+        working_dir: /app
+        networks:
+            - default
+        profiles:
+            - build
     broker:
         image: cloudamqp/lavinmq@sha256:df8b6044386825478bcf20ddc0497939f91b0a2f3f0c196e40092848b1527051
     cli:

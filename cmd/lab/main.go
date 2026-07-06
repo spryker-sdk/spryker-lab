@@ -65,7 +65,7 @@ var runExecPlan execPlanRunner = func(stdin io.Reader, stdout, stderr io.Writer,
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs> --deploy <deploy.dev.yml> [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets> --deploy <deploy.dev.yml> [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -98,6 +98,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (required)")
 		out := fs.String("out", ".lab", "output directory")
 		noBrokerInit := fs.Bool("no-broker-init", false, "skip broker vhost/user/permissions provisioning and queue:setup")
+		noAssets := fs.Bool("no-assets", false, "skip the first-boot frontend assets build check/trigger")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
@@ -146,6 +147,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err := runBrokerInit(cfg, project, *out, os.Stdin, stdout, stderr); err != nil {
 				fmt.Fprintf(stderr, "error: %v\n", err)
 				return 1
+			}
+		}
+		// First-boot frontend assets build (Task 4): a stack whose suite
+		// checkout has never run the frontend build has no Yves/Zed/MP
+		// CSS/JS to serve, so this checks the same marker the build leaves
+		// behind (public/Yves/assets non-empty) and — unless --no-assets —
+		// runs the one-shot builder before declaring `up` done. A worktree
+		// seeded via the APFS clonefile path (design) clones node_modules +
+		// built assets along with the code, so the marker is already present
+		// and this is a silent no-op there; only a from-scratch checkout
+		// pays the one-time build cost.
+		if !*noAssets {
+			if !assetsBuilt(suiteDirForMount(*out)) {
+				fmt.Fprintln(stderr, "*** no built frontend assets found (public/Yves/assets is empty) — running the one-shot assets build now; this can take a few minutes ***")
+				if err := runAssetsBuild(project, *out); err != nil {
+					fmt.Fprintf(stderr, "error: %v\n", err)
+					return 1
+				}
 			}
 		}
 		fmt.Fprintf(stdout, "lab up: project %s, endpoints:\n", project)
@@ -228,8 +247,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runExecLike(exec.KindTesting, args[1:], os.Stdin, stdout, stderr)
 	case "jobs":
 		return runJobs(args[1:], os.Stdin, stdout, stderr)
+	case "assets":
+		return runAssetsCmd(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli', 'testing' or 'jobs'\n", args[0])
+		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli', 'testing', 'jobs' or 'assets'\n", args[0])
 		return 2
 	}
 }

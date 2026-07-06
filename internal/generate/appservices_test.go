@@ -152,6 +152,56 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	}
 }
 
+// TestAssetsService_NodeImageProfileBuildCommand pins Task 4's one-shot
+// frontend builder: a stock node:24 (no custom image), gated behind the
+// "build" compose profile so `docker compose up`/`up --wait` never starts it,
+// the suite mounted read-write at /app (npm writes node_modules + the built
+// asset output back into the tree), and the verified pure-npm entry point
+// confirmed against the suite's actual package.json scripts.
+func TestAssetsService_NodeImageProfileBuildCommand(t *testing.T) {
+	svc := AssetsService()
+	if svc.Image != NodeImage {
+		t.Errorf("assets image = %q, want NodeImage %q", svc.Image, NodeImage)
+	}
+	if NodeImage != "node:24" {
+		t.Errorf("NodeImage = %q, want node:24", NodeImage)
+	}
+	if len(svc.Profiles) != 1 || svc.Profiles[0] != "build" {
+		t.Errorf("assets profiles = %v, want [build]", svc.Profiles)
+	}
+	if svc.WorkingDir != "/app" {
+		t.Errorf("assets working_dir = %q, want /app", svc.WorkingDir)
+	}
+	joined := strings.Join(svc.Volumes, "\n")
+	if !strings.Contains(joined, ":/app") {
+		t.Errorf("assets missing suite mount at /app: %v", svc.Volumes)
+	}
+	if strings.Contains(joined, ":/app:ro") {
+		t.Errorf("assets suite mount must be read-write (npm writes node_modules + built output), got %v", svc.Volumes)
+	}
+	if len(svc.Command) != 3 || svc.Command[0] != "sh" || svc.Command[1] != "-c" {
+		t.Fatalf("assets command = %v, want [sh -c <verified entry point>]", svc.Command)
+	}
+	// The verified entry point: npm ci installs devDependencies (incl.
+	// Angular CLI) and runs the suite's own "postinstall" script
+	// (mp:update:paths) automatically; the three build scripts then run in
+	// sequence. No PHP console command is involved (verified against the
+	// suite's package.json).
+	wantCmd := "npm ci && npm run yves && npm run zed && npm run mp:build"
+	if svc.Command[2] != wantCmd {
+		t.Errorf("assets command = %q, want %q", svc.Command[2], wantCmd)
+	}
+	if len(svc.Networks) != 1 || svc.Networks[0] != "default" {
+		t.Errorf("assets networks = %v, want [default]", svc.Networks)
+	}
+	if svc.Restart != "" {
+		t.Errorf("assets restart = %q, want empty (one-shot, never auto-restart)", svc.Restart)
+	}
+	if svc.Healthcheck != nil {
+		t.Errorf("assets healthcheck = %+v, want nil (one-shot job has nothing to probe)", svc.Healthcheck)
+	}
+}
+
 func TestAppServiceNames_SortedAppSlugsOnly(t *testing.T) {
 	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
 	if err != nil {

@@ -51,6 +51,18 @@ func TestFrontProxyDownArgs(t *testing.T) {
 	}
 }
 
+// TestAssetsRunArgs proves the Task 4 CLI/first-boot-trigger invocation:
+// `docker compose -p <project> -f <compose> --profile build run --rm
+// assets` — the profile-gated `run --rm`, never a plain `up`, since compose
+// only starts a profile-gated service when explicitly named this way.
+func TestAssetsRunArgs(t *testing.T) {
+	a := strings.Join(AssetsRunArgs("lab-suite", "/tmp/o"), " ")
+	want := "compose -p lab-suite -f /tmp/o/compose.yml --profile build run --rm assets"
+	if a != want {
+		t.Errorf("AssetsRunArgs = %q, want %q", a, want)
+	}
+}
+
 func TestNetworkCreateArgs(t *testing.T) {
 	a := strings.Join(NetworkCreateArgs(), " ")
 	if a != "network create "+SharedNetwork {

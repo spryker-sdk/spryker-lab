@@ -19,6 +19,51 @@ const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 20
 // it mounts, never in a custom image.
 const ProxyImage = "caddy:2-alpine"
 
+// NodeImage is the one-shot frontend-assets builder's fixed image (Task 4):
+// a stock, unmodified node:24 — like ProxyImage, never a custom image — so
+// it is digest-pinned the same way as every other registry-pulled image
+// (amendment 6, pinImages in compose.go), with no special-casing needed
+// since it is merged into the same services map pinImages walks.
+const NodeImage = "node:24"
+
+// AssetsCommand is the suite's verified frontend install+build entry point
+// (Task 4). Verified against the suite's own package.json: its scripts are
+// pure npm ("yves", "zed", "mp:build", plus a "postinstall" that runs
+// automatically after install) — there is no PHP console command involved,
+// so the one-shot builder never needs the FrankenPHP app image at all.
+// `npm ci` installs devDependencies (including the Merchant Portal's Angular
+// CLI) and triggers postinstall (mp:update:paths); the three build scripts
+// then run in sequence: Yves' storefront CSS/JS, Zed's admin bundle, and the
+// Merchant Portal's Angular build.
+const AssetsCommand = "npm ci && npm run yves && npm run zed && npm run mp:build"
+
+// AssetsService is the disposable, one-shot frontend-assets builder (Task
+// 4): gated behind the "build" compose profile so a bare `docker compose
+// up`/`up --wait` never starts it — only an explicit
+// `docker compose --profile build run --rm assets` (lab assets' own CLI, and
+// lab up's first-boot trigger when the built-asset marker is missing) does.
+// The suite is mounted read-write at /app (unlike the app services' code
+// mount, npm here writes node_modules and the built asset output back into
+// the suite tree) with working_dir /app so AssetsCommand's relative npm
+// scripts resolve against the suite's own package.json. It takes no deploy
+// input (unlike AppServices): the builder's shape never varies per
+// worktree, only which suite checkout gets mounted (the same
+// ${SUITE_DIR:-../suite} indirection every other service's mount uses).
+// Deliberately no depends_on the sidecars (the frontend build never touches
+// broker/db/etc, unlike cli/worker/app-*), no restart (a one-shot job that
+// exits 0 must stay exited, never be restarted into a crash loop), and no
+// healthcheck (nothing on :80 to probe).
+func AssetsService() composeService {
+	return composeService{
+		Image:      NodeImage,
+		Command:    []string{"sh", "-c", AssetsCommand},
+		Volumes:    []string{"${SUITE_DIR:-../suite}:/app"},
+		WorkingDir: "/app",
+		Networks:   []string{"default"},
+		Profiles:   []string{"build"},
+	}
+}
+
 // sidecarNames is the fixed list of 1a sidecar service names every app/cli
 // service depends_on. Kept in one place so AppServices' dependency list can't
 // drift from compose.go's sidecar map.

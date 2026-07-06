@@ -79,6 +79,18 @@ func FrontProxyDownArgs(caddyfilePath string) []string {
 	return []string{"compose", "-p", FrontProxyProject, "-f", frontProxyComposeFile(caddyfilePath), "down"}
 }
 
+// AssetsRunArgs is the docker compose arg vector that runs the one-shot
+// "assets" builder service to completion (Task 4): `--profile build run
+// --rm assets` — a profile-gated `run`, never `up`, since compose only
+// starts a profile-gated service (internal/generate's AssetsService) when
+// explicitly named this way; `--rm` cleans up the exited container so
+// repeated builds (e.g. re-running `lab assets` by hand) don't accumulate
+// stopped containers. Shared by `lab assets`' own dispatch and `lab up`'s
+// first-boot trigger, so both invoke the builder identically.
+func AssetsRunArgs(project, outDir string) []string {
+	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "--profile", "build", "run", "--rm", "assets"}
+}
+
 // NetworkCreateArgs creates the external SharedNetwork. `lab up` runs this
 // before any compose up (amendment 2); it is idempotent by design — a
 // "network already exists" failure from a concurrent or prior `lab up` is

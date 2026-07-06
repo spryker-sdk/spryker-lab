@@ -23,6 +23,11 @@ type composeService struct {
 	Networks    []string          `yaml:"networks,omitempty"`
 	Restart     string            `yaml:"restart,omitempty"`
 	Healthcheck *composeHealth    `yaml:"healthcheck,omitempty"`
+	// Profiles gates a service behind `docker compose --profile <name> ...`
+	// (Task 4's one-shot "assets" builder): compose never starts a
+	// profile-gated service on a bare `up`/`up --wait`, only on an explicit
+	// `--profile <name> run|up` naming it.
+	Profiles []string `yaml:"profiles,omitempty"`
 }
 
 // composeNetwork is a top-level compose network declaration. The zero value
@@ -126,6 +131,7 @@ func Compose(c *deploy.Config) ([]byte, error) {
 	for name, svc := range AppServices(c) {
 		services[name] = svc
 	}
+	services["assets"] = AssetsService()
 	if err := pinImages(services); err != nil {
 		return nil, err
 	}

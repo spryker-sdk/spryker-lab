@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"spryker-lab/internal/deploy"
 )
 
@@ -33,6 +35,41 @@ func TestCompose_Golden(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("compose mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// TestCompose_AssetsServiceMergedAndPinned proves the Task 4 builder service
+// is merged into the same map pinImages walks (Compose merges sidecars +
+// AppServices + the assets service before pinning, so node:24 gets the same
+// digest-pinning treatment as every other emitted image — amendment 6 — with
+// no special-casing needed).
+func TestCompose_AssetsServiceMergedAndPinned(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Compose(c)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Image    string   `yaml:"image"`
+			Profiles []string `yaml:"profiles"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("emitted compose not valid YAML: %v", err)
+	}
+	assets, ok := parsed.Services["assets"]
+	if !ok {
+		t.Fatalf("compose missing assets service:\n%s", got)
+	}
+	if !strings.Contains(assets.Image, "@sha256:") {
+		t.Errorf("assets image %q is not digest-pinned", assets.Image)
+	}
+	if len(assets.Profiles) != 1 || assets.Profiles[0] != "build" {
+		t.Errorf("assets profiles = %v, want [build]", assets.Profiles)
 	}
 }
 

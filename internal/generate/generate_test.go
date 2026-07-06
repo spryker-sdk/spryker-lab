@@ -79,9 +79,9 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	if err := yaml.Unmarshal(b, &parsed); err != nil {
 		t.Fatalf("emitted compose not valid YAML: %v", err)
 	}
-	// 6 sidecars + 9 app + cli + worker = 17.
-	if len(parsed.Services) != 17 {
-		t.Errorf("compose has %d services, want 17", len(parsed.Services))
+	// 6 sidecars + 9 app + cli + worker + assets (Task 4) = 18.
+	if len(parsed.Services) != 18 {
+		t.Errorf("compose has %d services, want 18", len(parsed.Services))
 	}
 	for _, svc := range []string{"database", "app-yves-eu", "app-backoffice-eu", "cli"} {
 		if _, ok := parsed.Services[svc]; !ok {

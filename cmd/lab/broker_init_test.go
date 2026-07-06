@@ -35,7 +35,10 @@ func TestRun_Up_BrokerInit_RunsCurlCallsThenQueueSetup(t *testing.T) {
 
 	var out, errBuf bytes.Buffer
 	tmp := t.TempDir()
-	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp}, &out, &errBuf)
+	// --no-assets: this test is scoped to the broker-init/queue:setup
+	// wiring; the assets first-boot trigger (Task 4) is covered by its own
+	// tests elsewhere.
+	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp, "--no-assets"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
 	}
@@ -85,7 +88,7 @@ func TestRun_Up_NoBrokerInit_SkipsBrokerInitAndQueueSetup(t *testing.T) {
 
 	var out, errBuf bytes.Buffer
 	tmp := t.TempDir()
-	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp, "--no-broker-init"}, &out, &errBuf)
+	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp, "--no-broker-init", "--no-assets"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
 	}
