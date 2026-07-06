@@ -6,6 +6,10 @@
 # the FrankenPHP/Caddy binary plus the authoritative PHP extension set.
 FROM dunglas/frankenphp:1-php8.4-alpine
 
+# Composer (same pattern the Phase-0 spike proved): the cli service runs Spryker's
+# installer, whose composer-autoloader step shells out to `composer dumpautoload`.
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
 # Authoritative extension set, proven by `composer check-platform-reqs --no-dev
 # --lock` against the real suite lock in Spike A. grpc + ftp are required beyond
 # the obvious set; every extension below compiles on the musl/Alpine base.
