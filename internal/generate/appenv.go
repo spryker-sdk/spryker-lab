@@ -222,10 +222,12 @@ func SprykerEnv(c *deploy.Config) string {
 // correct even if a future change made $defaultConnection's own fallbacks
 // diverge from these values.
 //
-// RABBITMQ_STORE_NAMES is deliberately NOT a field here: config_default.php
-// always overwrites it itself (to [$key], i.e. the region) right after
-// seeding $defaultConnection and before applying this object's keys, so
-// including it here would be inert at best and confusing at worst.
+// RABBITMQ_STORE_NAMES is deliberately NOT a field here. config_default.php
+// seeds it itself (to [$key], i.e. the region) BEFORE applying this object's
+// keys, so a JSON-supplied value would actually OVERRIDE that seeded default
+// — the omission is a choice, not an order-of-application inevitability:
+// the seeded [$key] is exactly the value we would supply anyway, and
+// omitting it means the two can never drift apart.
 func brokerConnectionsJSON(region, namespace string, api deploy.Credentials) string {
 	return fmt.Sprintf(
 		`{%q:{"RABBITMQ_HOST":%q,"RABBITMQ_PORT":%q,"RABBITMQ_USERNAME":%q,"RABBITMQ_PASSWORD":%q,"RABBITMQ_VIRTUAL_HOST":%q}}`,

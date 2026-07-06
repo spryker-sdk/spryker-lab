@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,29 +84,29 @@ func TestInit_FirstRun_AllCreated(t *testing.T) {
 	}
 }
 
-// TestInit_SecondRun_AlreadyExistsStillSucceeds proves idempotency: running
-// Init again against a broker that already has the vhost/user/permissions
-// (modeled here as 409 Conflict, and separately as 204 No Content — real
-// mgmt-API PUTs return 204 on update-of-existing) must still return nil, not
-// an error — a re-run of `lab up` must never fail because the broker was
-// already provisioned by a prior run.
-func TestInit_SecondRun_AlreadyExistsStillSucceeds(t *testing.T) {
-	for _, status := range []int{http.StatusConflict, http.StatusNoContent} {
-		status := status
-		t.Run(fmt.Sprintf("status_%d", status), func(t *testing.T) {
-			cfg := fixtureConfig(t)
-			plan := InitPlan(cfg)
+// TestInit_ConflictStatus_TreatedAsSuccess proves the one non-2xx status
+// isSuccess deliberately tolerates: a server answering 409 Conflict
+// ("already exists"-style duplicate) to every call still yields nil, so
+// re-running `lab up` against an already-provisioned broker never fails.
+// This is a single pinned-status server, not a stateful create-then-re-run
+// sequence; the plain-2xx side of isSuccess (201 on create, 204 on
+// update-of-existing, ...) is a range check already covered by
+// TestInit_FirstRun_AllCreated.
+func TestInit_ConflictStatus_TreatedAsSuccess(t *testing.T) {
+	cfg := fixtureConfig(t)
+	plan := InitPlan(cfg)
 
-			var calls []string
-			srv := fakeMgmtServer(BootstrapUsername, BootstrapPassword, &calls, func(string, string) int {
-				return status
-			})
-			defer srv.Close()
+	var calls []string
+	srv := fakeMgmtServer(BootstrapUsername, BootstrapPassword, &calls, func(string, string) int {
+		return http.StatusConflict
+	})
+	defer srv.Close()
 
-			if err := Init(srv.URL, srv.Client(), plan); err != nil {
-				t.Fatalf("Init() = %v, want nil (idempotent re-run)", err)
-			}
-		})
+	if err := Init(srv.URL, srv.Client(), plan); err != nil {
+		t.Fatalf("Init() = %v, want nil (409 already-exists must count as success)", err)
+	}
+	if len(calls) != len(plan) {
+		t.Fatalf("got %d requests, want %d (409 must not stop the plan): %v", len(calls), len(plan), calls)
 	}
 }
 
@@ -168,29 +167,46 @@ func TestInit_ServerError_HardFailsNamingCall(t *testing.T) {
 	}
 }
 
-// TestCurlArgs_RendersEachCall proves CurlArgs renders a runnable curl argv
+// TestCurlArgs_RendersEachCall pins the exact `sh -c` argv CurlArgs renders
 // for both a bodyless call (vhost creation) and a call carrying a JSON body
-// (user creation), always with -fsS (fail loudly, no progress meter) and
-// HTTP basic auth baked in.
+// (user creation). The script must be the STATUS-TOLERANT form — it checks
+// $status itself and succeeds on 2xx AND 409 (`case ... 2*|409`), matching
+// Init's isSuccess — never `curl -f`, which would hard-fail on the 409
+// "already exists" outcome that Init deliberately tolerates and so make the
+// two execution paths diverge on idempotent re-`lab up`.
 func TestCurlArgs_RendersEachCall(t *testing.T) {
 	cfg := fixtureConfig(t)
 	plan := InitPlan(cfg)
 	baseURL := "http://broker:15672"
 
+	const caseTail = `); case "$status" in 2*|409) exit 0;; *) echo "broker mgmt API returned status $status" >&2; exit 1;; esac`
+
 	vhostArgs := CurlArgs(baseURL, BootstrapUsername, BootstrapPassword, plan[0])
-	want := []string{"curl", "-fsS", "-u", "guest:guest", "-X", "PUT", "http://broker:15672/api/vhosts/eu-docker"}
+	want := []string{"sh", "-c",
+		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'guest:guest' -X 'PUT' 'http://broker:15672/api/vhosts/eu-docker'` + caseTail,
+	}
 	if !equalArgs(vhostArgs, want) {
 		t.Errorf("CurlArgs(vhost) = %v, want %v", vhostArgs, want)
 	}
 
 	userArgs := CurlArgs(baseURL, BootstrapUsername, BootstrapPassword, plan[1])
-	wantUser := []string{
-		"curl", "-fsS", "-u", "guest:guest", "-X", "PUT",
-		"-H", "Content-Type: application/json", "-d", `{"password":"secret","tags":"management"}`,
-		"http://broker:15672/api/users/spryker",
+	wantUser := []string{"sh", "-c",
+		`status=$(curl -sS -o /dev/null -w '%{http_code}' -u 'guest:guest' -X 'PUT' -H 'Content-Type: application/json' -d '{"password":"secret","tags":"management"}' 'http://broker:15672/api/users/spryker'` + caseTail,
 	}
 	if !equalArgs(userArgs, wantUser) {
 		t.Errorf("CurlArgs(user) = %v, want %v", userArgs, wantUser)
+	}
+}
+
+// TestShQuote_EscapesEmbeddedSingleQuote pins the one non-trivial case of
+// the quoting defense: an embedded single quote must not terminate the
+// shell string (the classic injection vector for `sh -c` assembly).
+func TestShQuote_EscapesEmbeddedSingleQuote(t *testing.T) {
+	if got, want := shQuote(`pa'ss`), `'pa'\''ss'`; got != want {
+		t.Errorf("shQuote = %q, want %q", got, want)
+	}
+	if got, want := shQuote("plain"), "'plain'"; got != want {
+		t.Errorf("shQuote = %q, want %q", got, want)
 	}
 }
 

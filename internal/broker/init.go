@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"spryker-lab/internal/deploy"
 )
@@ -134,29 +135,55 @@ func doCall(baseURL string, client *http.Client, call HTTPCall) error {
 }
 
 // isSuccess reports whether status counts as a successful (or idempotently
-// already-satisfied) outcome for one of InitPlan's calls.
+// already-satisfied) outcome for one of InitPlan's calls. CurlArgs' rendered
+// script carries the shell rendering of this exact same definition (its
+// `case` pattern `2*|409`) — if one changes, change the other, or the two
+// execution paths (pure http.Client vs exec-through-cli curl) silently
+// diverge on which broker responses count as success.
 func isSuccess(status int) bool {
 	return (status >= 200 && status < 300) || status == http.StatusConflict
 }
 
-// CurlArgs renders one HTTPCall as the argv of a `curl` invocation, for
-// running the plan through `docker compose exec -T cli curl ...` (cmd/lab's
-// wiring into `lab up`): the broker's management port is deliberately not
-// published to the host (amendment: no compose service in this repo
-// publishes ports at all — Caddy is the only routed ingress), so Init's pure
-// http.Client path has nothing host-side to dial. CurlArgs keeps InitPlan and
-// Init themselves free of that operational detail; only cmd/lab knows it runs
-// its curls from inside the "cli" service's own network, where "broker" is a
-// service DNS name reachable directly.
+// shQuote wraps s in single quotes, splicing any embedded single quote out
+// as close-quote, backslash-escaped quote, reopen-quote (see the ReplaceAll
+// below) — the POSIX-portable way to pass an arbitrary string through
+// `sh -c` verbatim. Quoting every interpolated value — rather than validating
+// charsets — is the defense against any shell-quoting hazard in CurlArgs'
+// rendered script: all inputs are config-derived and tame in practice (the
+// deploy file's broker namespace matches ^[a-z0-9-]+$, creds are simple
+// words), but quoting keeps the script safe even for a deploy file that
+// breaks those expectations, with no validation rule to keep in sync.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// CurlArgs renders one HTTPCall as an `sh -c` argv wrapping a curl
+// invocation, for running the plan through `docker compose exec -T cli
+// sh -c ...` (cmd/lab's wiring into `lab up`): the broker's management port
+// is deliberately not published to the host (amendment: no compose service
+// in this repo publishes ports at all — Caddy is the only routed ingress),
+// so Init's pure http.Client path has nothing host-side to dial. CurlArgs
+// keeps InitPlan and Init themselves free of that operational detail; only
+// cmd/lab knows it runs its curls from inside the "cli" service's own
+// network, where "broker" is a service DNS name reachable directly.
+//
+// The script checks the HTTP status itself instead of relying on `curl -f`,
+// which hard-fails on ANY >=400 — including the 409 "already exists"
+// conflict that Init's isSuccess deliberately tolerates for idempotent
+// re-`lab up` runs. The `case` pattern `2*|409` is the shell rendering of
+// isSuccess's exact success definition; keep the two in sync (see
+// isSuccess). Every interpolated value is shell-quoted via shQuote, so the
+// assembled command string carries no quoting hazard regardless of what the
+// deploy file contains.
 func CurlArgs(baseURL, username, password string, call HTTPCall) []string {
-	args := []string{
-		"curl", "-fsS",
-		"-u", username + ":" + password,
-		"-X", call.Method,
-	}
+	var b strings.Builder
+	b.WriteString("status=$(curl -sS -o /dev/null -w '%{http_code}'")
+	b.WriteString(" -u " + shQuote(username+":"+password))
+	b.WriteString(" -X " + shQuote(call.Method))
 	if call.Body != "" {
-		args = append(args, "-H", "Content-Type: application/json", "-d", call.Body)
+		b.WriteString(" -H 'Content-Type: application/json' -d " + shQuote(call.Body))
 	}
-	args = append(args, baseURL+call.Path)
-	return args
+	b.WriteString(" " + shQuote(baseURL+call.Path))
+	b.WriteString(`); case "$status" in 2*|409) exit 0;; *) echo "broker mgmt API returned status $status" >&2; exit 1;; esac`)
+	return []string{"sh", "-c", b.String()}
 }

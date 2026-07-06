@@ -16,15 +16,18 @@ import (
 // generates publishes any port at all (internal/generate/compose.go), Caddy
 // is the only routed ingress — so broker.Init's pure http.Client path has
 // nothing host-side to dial. Every broker-init call instead runs through
-// `docker compose exec -T cli curl ...`, rendered by brokerInitArgs below;
-// "broker" is the compose service's own DNS name, resolvable only from
-// inside that network.
+// `docker compose exec -T cli sh -c '<status-checked curl>'`, rendered by
+// brokerInitArgs below; "broker" is the compose service's own DNS name,
+// resolvable only from inside that network.
 const mgmtBaseURL = "http://broker:15672"
 
 // brokerInitArgs renders one broker.HTTPCall as a full `docker compose exec`
-// argv against the cli service, reusing broker.CurlArgs for the curl portion
-// itself. Like stack's own *Args helpers, it is a pure function so the exact
-// argv is unit-testable without Docker.
+// argv against the cli service, reusing broker.CurlArgs for the wrapped
+// `sh -c` curl invocation — the status-tolerant form that, like
+// broker.Init's isSuccess, treats 2xx AND 409 "already exists" as success
+// (a bare `curl -f` would hard-fail the 409 and break idempotent re-`up`).
+// Like stack's own *Args helpers, it is a pure function so the exact argv is
+// unit-testable without Docker.
 func brokerInitArgs(project, outDir string, call broker.HTTPCall) []string {
 	argv := []string{
 		"compose", "-p", project,
