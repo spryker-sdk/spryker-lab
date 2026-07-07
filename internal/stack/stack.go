@@ -99,6 +99,17 @@ func AssetsRunArgs(project, outDir string) []string {
 	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "--profile", "build", "run", "--rm", "assets"}
 }
 
+// PsQArgs lists the container IDs of a worktree's already-running stack
+// (`docker compose ps -q`) — empty stdout means nothing is up. `lab up
+// --seed` runs this via cmd/lab's runCmdOutput seam before restoring a
+// golden set: seed-restore.sh rm -rf's the stack's bind-mounted data dirs
+// wholesale, and a running container would keep serving the now-deleted
+// inodes rather than erroring, so seeding must refuse while any container
+// for this project is up.
+func PsQArgs(project, outDir string) []string {
+	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "ps", "-q"}
+}
+
 // NetworkCreateArgs creates the external SharedNetwork. `lab up` runs this
 // before any compose up (amendment 2); it is idempotent by design — a
 // "network already exists" failure from a concurrent or prior `lab up` is

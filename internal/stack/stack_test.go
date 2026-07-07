@@ -79,6 +79,16 @@ func TestAssetsRunArgs(t *testing.T) {
 	}
 }
 
+// TestPsQArgs proves the running-stack check `lab up --seed` uses to refuse
+// seeding a live stack: `docker compose -p <project> -f <compose> ps -q`.
+func TestPsQArgs(t *testing.T) {
+	a := strings.Join(PsQArgs("lab-suite", "/tmp/o"), " ")
+	want := "compose -p lab-suite -f /tmp/o/compose.yml ps -q"
+	if a != want {
+		t.Errorf("PsQArgs = %q, want %q", a, want)
+	}
+}
+
 func TestNetworkCreateArgs(t *testing.T) {
 	a := strings.Join(NetworkCreateArgs(), " ")
 	if a != "network create "+SharedNetwork {

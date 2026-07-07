@@ -142,6 +142,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 		}
+		// project is resolved here (rather than after seeding, as before)
+		// because seedStack's running-stack guard (review finding) needs it to
+		// check `docker compose -p <project> ps -q` before restoring —
+		// seed-restore.sh rm -rf's the stack's bind-mounted data dirs
+		// wholesale, and a running container would keep serving the
+		// now-deleted inodes rather than erroring.
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		project := stack.ProjectName(wd)
 		// Golden-set seeding (Phase 1d Task 8): CoW-clone a golden data set
 		// into the just-created data dirs BEFORE the stack boots, so the
 		// sidecars start from real, warm data instead of an empty install.
@@ -153,19 +165,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// gating the post-boot migration check below.
 		var goldenManifest *snapshot.Manifest
 		if *seed {
-			man, err := seedStack(defaultGoldenRoot(), *golden, filepath.Join(*out, "compose.yml"), dataDir, stdout, stderr)
+			man, err := seedStack(defaultGoldenRoot(), *golden, project, filepath.Join(*out, "compose.yml"), dataDir, stdout, stderr)
 			if err != nil {
 				fmt.Fprintf(stderr, "error: %v\n", err)
 				return 1
 			}
 			goldenManifest = man
 		}
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "error: %v\n", err)
-			return 1
-		}
-		project := stack.ProjectName(wd)
 		// Idempotent by design (amendment 2): a "network already exists"
 		// failure from a concurrent or prior `lab up` is expected, so its
 		// error is deliberately swallowed rather than propagated.
@@ -483,16 +489,15 @@ func defaultGoldenRoot() string {
 // blocks for the full install+publish+snapshot — run lab from the controller
 // foreground, never a short-watchdog sub-agent.
 //
-// engine currently only comes from LAB_DB_ENGINE_KEY (default "mariadb");
-// version defaults to snapshot.DefaultVersion(engine) when the caller passes
-// none. suiteSHA is best-effort ("unknown" if suite isn't a git checkout —
-// see gitSHA), never fatal: a golden set built from a dirty/non-git suite
+// engine comes from goldenEngine() (LAB_DB_ENGINE_KEY, default "mariadb") —
+// the same helper seedStack (seed.go) uses, so a plain `lab up --seed` (no
+// --golden) always matches what `snapshot build` just tagged. version
+// defaults to snapshot.DefaultVersion(engine) when the caller passes none.
+// suiteSHA is best-effort ("unknown" if suite isn't a git checkout — see
+// gitSHA), never fatal: a golden set built from a dirty/non-git suite
 // checkout is still useful, just less traceable.
 func runSnapshotBuild(version, suite, out string, stdout, stderr io.Writer) int {
-	engine := os.Getenv("LAB_DB_ENGINE_KEY") // e.g. "mariadb"; default below
-	if engine == "" {
-		engine = "mariadb"
-	}
+	engine := goldenEngine()
 	v := version
 	if v == "" {
 		v = snapshot.DefaultVersion(engine)
@@ -515,10 +520,17 @@ func runSnapshotBuild(version, suite, out string, stdout, stderr io.Writer) int 
 		env = append(env, "LAB="+labBin)
 	}
 
-	// Run the LONG pipeline script; stream its output live. Path is relative
-	// to the CWD: `lab snapshot build` runs from the spryker-lab repo root,
-	// same place `lab up` for the build stack runs.
-	cmd := osexec.Command("scripts/snapshot/build-golden.sh")
+	// Run the LONG pipeline script; stream its output live. resolveScriptPath
+	// (seed.go) is the same script-location seam seedStack's seed-restore.sh
+	// uses: LAB_SCRIPTS_DIR override, else cwd-relative scripts/snapshot/
+	// build-golden.sh (`lab snapshot build` runs from the spryker-lab repo
+	// root, same place `lab up` for the build stack runs).
+	scriptPath, err := resolveScriptPath("build-golden.sh")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	cmd := osexec.Command(scriptPath)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {

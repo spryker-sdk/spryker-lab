@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,10 +43,33 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Setenv("LAB_DATA_DIR", scratchDataDir)
+	// Same rationale as LAB_DATA_DIR above, for resolveScriptPath (seed.go):
+	// seedStack/runSnapshotBuild resolve scripts/snapshot/<name> via
+	// LAB_SCRIPTS_DIR first, and go test's cwd is this package directory
+	// (cmd/lab), not the repo root, so the documented cwd-relative fallback
+	// would never find the real scripts here. The stubs these dummy files
+	// back (runSeedRestore, and runSnapshotBuild's own pipeline is never
+	// exercised end-to-end in this package's tests) never actually execute
+	// them, so empty placeholder files are enough — only their *presence*
+	// (os.Stat) matters. Individual tests that care about resolveScriptPath's
+	// own resolution order use t.Setenv to shadow this for just that test.
+	scratchScriptsDir, err := os.MkdirTemp("", "lab-scripts-test")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for _, name := range []string{"seed-restore.sh", "build-golden.sh"} {
+		if err := os.WriteFile(filepath.Join(scratchScriptsDir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	os.Setenv("LAB_SCRIPTS_DIR", scratchScriptsDir)
 	// os.Exit below skips deferred calls, so the cleanup must run inline
 	// after m.Run() returns rather than via defer.
 	code := m.Run()
 	os.RemoveAll(scratchDataDir)
+	os.RemoveAll(scratchScriptsDir)
 	os.Exit(code)
 }
 

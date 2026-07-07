@@ -99,7 +99,6 @@ jobs:
               ports:
                 - "9200:9200"
           EOF
-          cat ci-compose.yml
 
       - name: Pull datastore images
         run: docker compose -f ci-compose.yml pull

@@ -63,10 +63,21 @@ func writeGoldenSet(t *testing.T, goldenRoot, version, engine string) {
 
 // stubSeedRestore returns a seedRestorer recorder that appends the
 // (goldenDir, dataDir) pair passed to every call and always succeeds.
+// scriptPath is ignored — these tests only care about the golden/data dirs
+// runSeedRestore was called with.
 func stubSeedRestore(calls *[][2]string) seedRestorer {
-	return func(goldenDir, dataDir string, stdout, stderr io.Writer) error {
+	return func(scriptPath, goldenDir, dataDir string, stdout, stderr io.Writer) error {
 		*calls = append(*calls, [2]string{goldenDir, dataDir})
 		return nil
+	}
+}
+
+// stubNotRunning is a runCmdOutput stub reporting `docker compose ps -q` as
+// empty (no containers up) — the "safe to seed" case every seedStack test
+// not specifically exercising the running-stack guard wires in.
+func stubNotRunning() execOutputer {
+	return func(name string, args ...string) ([]byte, error) {
+		return nil, nil
 	}
 }
 
@@ -108,11 +119,12 @@ func TestRun_Up_MigrateWithoutSeed_Fails(t *testing.T) {
 // would still pass. The single log makes "seed-restore strictly precedes the
 // first docker command" directly assertable.
 func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	dockerInspect = identityDockerInspect
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -128,7 +140,7 @@ func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
 		order = append(order, tag)
 		return nil
 	}
-	runSeedRestore = func(goldenDir, dataDir string, stdout, stderr io.Writer) error {
+	runSeedRestore = func(scriptPath, goldenDir, dataDir string, stdout, stderr io.Writer) error {
 		order = append(order, "seed-restore")
 		seedCalls = append(seedCalls, [2]string{goldenDir, dataDir})
 		return nil
@@ -187,11 +199,12 @@ func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
 // docker invocations and no migration check — a half-restored data dir under
 // a booted stack would be silent corruption.
 func TestRun_UpSeed_RestoreFails_StopsBeforeStackUp(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	dockerInspect = identityDockerInspect
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -201,7 +214,7 @@ func TestRun_UpSeed_RestoreFails_StopsBeforeStackUp(t *testing.T) {
 	runCmd = fakeRunCmd(&cmdCalls, "")
 	var planCalls [][]string
 	runExecPlan = execPlanRunnerByArgv(&planCalls, func(argv []string) int { return 0 })
-	runSeedRestore = func(goldenDir, dataDir string, stdout, stderr io.Writer) error {
+	runSeedRestore = func(scriptPath, goldenDir, dataDir string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("simulated restore failure (full copy refused)")
 	}
 	t.Setenv("LAB_DATA_DIR", t.TempDir())
@@ -228,11 +241,12 @@ func TestRun_UpSeed_RestoreFails_StopsBeforeStackUp(t *testing.T) {
 // running DB engine (LAB_DB_ENGINE_KEY, default mariadb) rather than an
 // unrelated postgres set dated later.
 func TestRun_UpSeed_DefaultGolden_PicksNewestMatchingEngine(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	dockerInspect = identityDockerInspect
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -263,15 +277,16 @@ func TestRun_UpSeed_DefaultGolden_PicksNewestMatchingEngine(t *testing.T) {
 // runSeedRestore or any docker command — a MariaDB golden set built on a
 // different engine build must never be cloned under a mismatched engine.
 func TestRun_UpSeed_FormatLockMismatch_Fails(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	// Every inspected image reports back a digest that can never match the
 	// manifest's recorded (real, generate-time-pinned) image string.
 	dockerInspect = func(image string) ([]byte, error) {
 		return []byte(`[{"RepoDigests":["drifted@sha256:9999999999999999999999999999999999999999999999999999999999999999"]}]`), nil
 	}
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -305,11 +320,12 @@ func TestRun_UpSeed_FormatLockMismatch_Fails(t *testing.T) {
 // not given, and must warn with both the golden set's suite_sha and a named
 // remedy.
 func TestRun_UpSeed_PendingMigrations_WarnsOnly(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	dockerInspect = identityDockerInspect
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -339,11 +355,12 @@ func TestRun_UpSeed_PendingMigrations_WarnsOnly(t *testing.T) {
 // propel:migrate (instead of only warning) when propel:migration:check
 // reports pending migrations, and succeeds when propel:migrate does.
 func TestRun_UpSeed_Migrate_AppliesMigrations(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	dockerInspect = identityDockerInspect
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -380,11 +397,12 @@ func TestRun_UpSeed_Migrate_AppliesMigrations(t *testing.T) {
 // TestRun_UpSeed_Migrate_ApplyFails proves a failing propel:migrate (under
 // --migrate) IS an `up` failure, unlike the warn-only path.
 func TestRun_UpSeed_Migrate_ApplyFails(t *testing.T) {
-	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
 	t.Cleanup(func() {
-		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
 	})
 	dockerInspect = identityDockerInspect
+	runCmdOutput = stubNotRunning()
 
 	goldenRoot := t.TempDir()
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
@@ -403,6 +421,164 @@ func TestRun_UpSeed_Migrate_ApplyFails(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "propel:migrate") {
 		t.Errorf("expected a propel:migrate failure message, got %q", errBuf.String())
+	}
+}
+
+// TestRun_UpSeed_RunningStack_Refuses proves the running-stack guard (review
+// finding): seed-restore.sh rm -rf's the stack's bind-mounted data dirs
+// wholesale, so seeding into an already-running stack would delete files out
+// from under live containers — they'd keep serving the now-deleted inodes
+// rather than erroring, silent corruption rather than a loud failure. When
+// `docker compose ps -q` for the target project/compose file reports any
+// container IDs, `up --seed` must refuse before ever calling runSeedRestore
+// or bringing anything up.
+func TestRun_UpSeed_RunningStack_Refuses(t *testing.T) {
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
+	t.Cleanup(func() {
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
+	})
+	dockerInspect = identityDockerInspect
+
+	goldenRoot := t.TempDir()
+	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
+	t.Setenv("LAB_GOLDEN_ROOT", goldenRoot)
+
+	var cmdCalls [][]string
+	runCmd = fakeRunCmd(&cmdCalls, "")
+	var planCalls [][]string
+	runExecPlan = execPlanRunnerByArgv(&planCalls, func(argv []string) int { return 0 })
+	var seedCalls [][2]string
+	runSeedRestore = stubSeedRestore(&seedCalls)
+	var outputCalls [][]string
+	runCmdOutput = fakeRunCmdOutput(&outputCalls, []byte("abc123def456\n"), "")
+	t.Setenv("LAB_DATA_DIR", t.TempDir())
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp, "--seed", "--golden", "2026-07-01-mariadb", "--no-broker-init", "--no-assets"}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("expected exit 1 when the stack is already running, got %d (stdout=%q stderr=%q)", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "refusing to seed") || !strings.Contains(errBuf.String(), "running") {
+		t.Errorf("expected a running-stack refusal message, got %q", errBuf.String())
+	}
+	if len(seedCalls) != 0 {
+		t.Errorf("expected ZERO seed-restore calls when the stack is running, got %v", seedCalls)
+	}
+	if len(cmdCalls) != 0 {
+		t.Errorf("expected ZERO docker invocations when refusing to seed a running stack, got %v", cmdCalls)
+	}
+	if len(planCalls) != 0 {
+		t.Errorf("expected no exec plans (no migration check on a refused seed), got %v", planCalls)
+	}
+}
+
+// TestRun_UpSeed_NotRunning_Proceeds proves the inverse of the guard above:
+// empty `docker compose ps -q` output (nothing up for this project) must
+// never block seeding — the existing seed/restore behavior is unaffected.
+func TestRun_UpSeed_NotRunning_Proceeds(t *testing.T) {
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput := runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput
+	t.Cleanup(func() {
+		runCmd, runExecPlan, runSeedRestore, dockerInspect, runCmdOutput = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect, prevOutput
+	})
+	dockerInspect = identityDockerInspect
+
+	goldenRoot := t.TempDir()
+	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
+	t.Setenv("LAB_GOLDEN_ROOT", goldenRoot)
+
+	runCmd = fakeRunCmd(new([][]string), "")
+	runExecPlan = execPlanRunnerByArgv(new([][]string), func(argv []string) int { return 0 })
+	var seedCalls [][2]string
+	runSeedRestore = stubSeedRestore(&seedCalls)
+	// Blank-line stdout (a real `docker compose ps -q` with trailing newline
+	// but no IDs) must still count as "not running".
+	runCmdOutput = fakeRunCmdOutput(new([][]string), []byte("\n"), "")
+	t.Setenv("LAB_DATA_DIR", t.TempDir())
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp, "--seed", "--golden", "2026-07-01-mariadb", "--no-broker-init", "--no-assets"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if len(seedCalls) != 1 {
+		t.Errorf("expected exactly 1 seed-restore call when the stack isn't running, got %v", seedCalls)
+	}
+}
+
+// TestResolveScriptPath_EnvOverride proves LAB_SCRIPTS_DIR is tried first
+// and wins even when a same-named script also exists cwd-relatively.
+func TestResolveScriptPath_EnvOverride(t *testing.T) {
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "seed-restore.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LAB_SCRIPTS_DIR", dir)
+
+	got, err := resolveScriptPath("seed-restore.sh")
+	if err != nil {
+		t.Fatalf("resolveScriptPath: %v", err)
+	}
+	if got != scriptPath {
+		t.Errorf("resolveScriptPath = %q, want %q", got, scriptPath)
+	}
+}
+
+// TestResolveScriptPath_CwdRelative proves the documented "run lab from the
+// repo root" fallback: no LAB_SCRIPTS_DIR override present (or it doesn't
+// have the script), but ./scripts/snapshot/<name> exists relative to the
+// process cwd.
+func TestResolveScriptPath_CwdRelative(t *testing.T) {
+	t.Setenv("LAB_SCRIPTS_DIR", "")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "scripts", "snapshot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "snapshot", "build-golden.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWd) })
+
+	got, err := resolveScriptPath("build-golden.sh")
+	if err != nil {
+		t.Fatalf("resolveScriptPath: %v", err)
+	}
+	want := filepath.Join("scripts", "snapshot", "build-golden.sh")
+	if got != want {
+		t.Errorf("resolveScriptPath = %q, want %q", got, want)
+	}
+}
+
+// TestResolveScriptPath_NeitherFound_NamesBothOptions proves the error names
+// both remedies (LAB_SCRIPTS_DIR and the cwd-relative repo-root path) rather
+// than a bare "not found" or a cryptic exec ENOENT.
+func TestResolveScriptPath_NeitherFound_NamesBothOptions(t *testing.T) {
+	t.Setenv("LAB_SCRIPTS_DIR", "")
+	root := t.TempDir()
+	prevWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWd) })
+
+	_, err = resolveScriptPath("seed-restore.sh")
+	if err == nil {
+		t.Fatal("expected an error when the script exists nowhere")
+	}
+	if !strings.Contains(err.Error(), "LAB_SCRIPTS_DIR") || !strings.Contains(err.Error(), filepath.Join("scripts", "snapshot", "seed-restore.sh")) {
+		t.Errorf("expected the error to name both LAB_SCRIPTS_DIR and the cwd-relative path, got %q", err.Error())
 	}
 }
 
