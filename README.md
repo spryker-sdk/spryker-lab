@@ -1,32 +1,94 @@
 # Spryker Lab
 
-Lean, fast, open-source local + GitHub Actions dev environment for the Spryker
-suite. Replaces DockerSDK **for local development only**; DockerSDK keeps production.
+Lean, fast, open-source local dev environment for the Spryker suite — one Go
+binary (`lab`) that turns a suite checkout's `deploy.dev.yml` into a running
+Docker Compose stack. Replaces DockerSDK **for local development only**;
+DockerSDK keeps production.
+
+## Prerequisites
+
+- Docker (Compose v2), Go 1.22+, macOS/APFS (Linux dev-host support is planned)
+- A Spryker suite checkout (default `$HOME/www/suite`, override with `SUITE_DIR`)
+
+## Quick start
+
+```bash
+cd spryker-lab
+go build -o lab ./cmd/lab
+
+# One-time: build the app image (~20 min cold; cached afterwards)
+docker build -t spryker-lab/app:local -f images/app/Dockerfile.alpine images/app
+
+# Point lab at your suite checkout (also mounted into the containers)
+export SUITE_DIR="$HOME/www/suite"
+
+# Bring the stack up: generates .lab/ (compose, env, Caddyfiles), starts the
+# front-proxy + 9 app entry-points + sidecars, provisions the broker, and
+# triggers the frontend assets build on first boot.
+./lab up --deploy "$SUITE_DIR/deploy.dev.yml"
+
+# Trust the local CA (prints instructions; --install actually installs it)
+./lab trust --install
+```
+
+Endpoints land on `https://*.spryker.local` (e.g. `yves.eu.spryker.local`).
+If ports 80/443 are taken (e.g. by DockerSDK), set
+`LAB_PROXY_HTTP_PORT=8880 LAB_PROXY_HTTPS_PORT=8443` before `lab up`.
+
+## Seeding — skip the ~10-minute install
+
+A **golden set** is a physical snapshot (MariaDB + 2× Valkey + OpenSearch)
+taken after a real `install` + publish. Build it once, then every fresh
+environment boots seeded in ~20 seconds:
+
+```bash
+./lab snapshot build --suite "$SUITE_DIR"   # real install+publish, ~10-15 min
+./lab up --seed --deploy "$SUITE_DIR/deploy.dev.yml"   # seeded boot, ~20 s
+```
+
+`--seed` picks the newest golden set for your DB engine (or `--golden <version>`),
+refuses digest-mismatched sets (format lock) and a running stack, warns on
+pending Propel migrations (`--migrate` applies them on top). Housekeeping:
+`lab snapshot list | prune --keep 2 | verify`. Details:
+[`docs/golden-set-lifecycle.md`](docs/golden-set-lifecycle.md).
+
+## Daily commands
+
+| Command | What it does |
+|---|---|
+| `lab up / down [--timeout s]` | start / stop the stack (`down` keeps data + proxy) |
+| `lab console -- <args>` | `vendor/bin/console …` in the cli container (store/env injected) |
+| `lab exec -- <bin> <args>` | any `vendor/bin` binary (codegen commands auto-reload the apps) |
+| `lab cli` | interactive shell in the cli container |
+| `lab testing -- codecept …` | test-env variant of exec |
+| `lab jobs run [job]` | run a scheduler job once (list with no arg); supercronic runs them in the worker |
+| `lab assets` | (re)build Yves/Zed/MP frontend assets (node:24 one-shot) |
+| `lab generate` | regenerate `.lab/` without starting anything |
+
+Run `lab` from this repo's root (it resolves `scripts/` relative to the cwd;
+`LAB_SCRIPTS_DIR` overrides). State lives outside the repo:
+`~/.lab/data/<project>` (live data dirs), `~/.lab/golden/` (snapshots) —
+`LAB_DATA_DIR` / `LAB_GOLDEN_ROOT` override.
+
+## What runs
+
+Per worktree: one FrankenPHP container per entry-point (Yves, Zed/backoffice,
+4× Glue, backend-gateway, …), a `cli` container, a `worker`
+(queue consumer + supercronic OMS scheduler), MariaDB, session + key-value
+Valkey, RabbitMQ (vhost/user provisioned on every `up`), OpenSearch, Mailpit —
+plus one shared always-on Caddy front-proxy that host-routes
+`*.spryker.local`. Xdebug: `LAB_XDEBUG=1` (baked in, off by default).
 
 ## Docs
 
-- **Design:** [`docs/design.md`](docs/design.md) — goals, topology, decisions.
-- **Phase 0 decisions:** [`docs/phase0-decision.md`](docs/phase0-decision.md) — the MVP choices, with rationale.
-- **Findings:** [`FINDINGS.md`](FINDINGS.md) — evidence from the Phase-0 de-risk spikes.
-- **Plans:** [`docs/plans/`](docs/plans/) — implementation plans (Phase 0 de-risk; Phase 1a generator core; 1b–1e to follow).
+- [`docs/design.md`](docs/design.md) — goals, topology, decisions, roadmap (Phases 2–4)
+- [`docs/measurements/phase1d-golden-scale.md`](docs/measurements/phase1d-golden-scale.md) — live-verified numbers
+- [`docs/phase0-decision.md`](docs/phase0-decision.md), [`FINDINGS.md`](FINDINGS.md) — de-risk evidence
+- [`docs/plans/`](docs/plans/) — per-slice implementation plans
 
 ## Status
 
-**Phase 0 (de-risk): complete.** Six runnable spikes under [`spikes/`](spikes/) prove the load-bearing
-assumptions (FrankenPHP serves Spryker; authoritative PHP ext set on Alpine; LavinMQ speaks Spryker's
-AMQP + management API; APFS clonefile snapshot restore; Caddy host-routing; deploy.dev.yml → compose
-generation). Decisions are fixed in `docs/phase0-decision.md`.
-
-**Phase 1 (MVP): in progress.** 1a (Go generator core) is implemented; 1b–1f are planned.
-Decomposition: 1a → 1b (FrankenPHP app image) → 1c (`lab up`/down + routing) →
-1f (worker/scheduler + broker-init + assets builder) → 1d (golden snapshot seeding), with
-1e (cli command execution) off 1c. A full plan review (2026-07-02) added binding
-**"Post-review amendments"** sections to every plan — where an amendment contradicts older
-plan text, the amendment wins — plus slice 1f for the pieces that make the stack *usable*
-rather than merely booted (publish-and-sync worker, OMS scheduler, broker vhost/user init,
-frontend asset build).
-
-## Running a spike
-
-Each `spikes/<name>/` has a `verify.sh`. They use high, non-conflicting host ports so they don't collide
-with a running DockerSDK stack. Some (Spike B/F) read `~/www/suite` read-only; override with `SUITE_DIR`.
+**Phase 1 (MVP): code-complete** — generator, app image, up/routing, exec
+layer, worker/broker/assets, golden snapshot seeding; live-verified end-to-end
+(see measurements). CI lanes and multi-worktree scale are Phase 2/3
+(designed, not built).
