@@ -135,31 +135,41 @@ log "checking broker queue depth (must be fully drained before snapshot)"
 # one-shot workers to keep consuming. Zero progress across consecutive polls
 # with a non-zero depth still hard-fails — a stuck queue must never be
 # snapshotted (that is the amendment-5 gate, only made race-proof).
+# RabbitMQ's `messages` counts ready PLUS unacknowledged: a consumer that
+# prefetched a whole batch holds it in-flight (steady total, then one burst of
+# acks), which must not read as "stuck". Stuck = total unchanged AND nothing
+# in flight (unacked==0) across consecutive polls.
 DRAIN_BUDGET_SECONDS="${DRAIN_BUDGET_SECONDS:-1200}"
 drain_deadline=$(( $(date +%s) + DRAIN_BUDGET_SECONDS ))
 QDEPTH=""
 prev_depth=""
 stalled=0
 while :; do
-  QDEPTH=$("$LAB" exec --out "$OUT" --store "$STORE" -- sh -lc '
+  # prints "<total> <unacked>"
+  DRAIN_STATE=$("$LAB" exec --out "$OUT" --store "$STORE" -- sh -lc '
     set -e
     curl -fsS -u "$SPRYKER_BROKER_API_USERNAME:$SPRYKER_BROKER_API_PASSWORD" \
       "http://$SPRYKER_BROKER_API_HOST:$SPRYKER_BROKER_API_PORT/api/queues/$SPRYKER_BROKER_NAMESPACE" \
       -o /tmp/lab-golden-queues.json
-    php -r "\$q=json_decode(file_get_contents(\"/tmp/lab-golden-queues.json\"),true);\$s=0;foreach((array)\$q as \$x)\$s+=(int)\$x[\"messages\"];echo \$s;"
+    php -r "\$q=json_decode(file_get_contents(\"/tmp/lab-golden-queues.json\"),true);\$s=0;\$u=0;foreach((array)\$q as \$x){\$s+=(int)\$x[\"messages\"];\$u+=(int)\$x[\"messages_unacknowledged\"];}echo \$s.\" \".\$u;"
   ') || die "broker queue-depth probe failed"
+  QDEPTH="${DRAIN_STATE%% *}"
+  UNACKED="${DRAIN_STATE##* }"
   [ "$QDEPTH" = "0" ] && break
-  if [ "$QDEPTH" = "${prev_depth:-}" ]; then
+  if [ "$QDEPTH" = "${prev_depth:-}" ] && [ "$UNACKED" = "0" ]; then
     stalled=$((stalled + 1))
   else
     stalled=0
   fi
-  [ "$stalled" -ge 3 ] && die "broker not draining (stuck at messages=$QDEPTH) — refusing to snapshot"
+  [ "$stalled" -ge 3 ] && die "broker not draining (stuck at messages=$QDEPTH, none in flight) — refusing to snapshot"
   [ "$(date +%s)" -ge "$drain_deadline" ] && die "broker not drained within ${DRAIN_BUDGET_SECONDS}s (messages=$QDEPTH) — refusing to snapshot"
   prev_depth="$QDEPTH"
-  log "queue depth $QDEPTH — draining (one-shot worker pass)"
+  log "queue depth $QDEPTH (in flight: $UNACKED) — draining"
+  # One-shot pass adds consumers alongside the worker service; if it returns
+  # instantly the sleep still paces the polls.
   "$LAB" console --out "$OUT" --store "$STORE" queue:worker:start --stop-when-empty \
     || die "queue drain failed"
+  sleep 15
 done
 log "broker fully drained (0 messages)"
 
