@@ -1,5 +1,15 @@
 # Spryker Lab — Phase 1 build handover
 
+> **STATUS UPDATE 2026-07-07 (supersedes §3/§4 below):** Phase 1 is CODE-COMPLETE.
+> Slice 1d (snapshot seeding) is built, live-verified and up as draft PR #6
+> (branch `phase-1d-snapshot-seeding`, stacked on #5); the deferred 1f
+> acceptances (Tasks 2–5) all PASSED against the seeded stack. Measurements:
+> `docs/measurements/phase1d-golden-scale.md` (536 MB golden set, 1 s clonefile
+> snapshot, ~21 s seeded boot with full index parity, storefront 200). What
+> remains is the §4.5 merge train (review #1→#6, retarget as each merges) and
+> the §4.3 leftovers (CODE_BUCKET/SERVED_HOST naming, RabbitMQ clean-host
+> baseline, Spike G) — see `docs/plans/README.md` open items.
+
 Status date: 2026-07-06. Written mid-Phase-1f. This document lets another developer
 resume the build without any other context. Read it top to bottom once; then work the
 "What is left" section in order.
