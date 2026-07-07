@@ -1,0 +1,132 @@
+name: golden-smoke
+
+# Phase-1 CI smoke for a pre-baked golden set (scripts/snapshot/bake-golden-image.sh).
+# This is DATASTORES-ONLY: it restores the four physical data dirs and boots
+# only the database/session/key_value_store/search containers directly against
+# them, then asserts real, complete data landed. It deliberately does NOT boot
+# the application tier — that needs a suite checkout + app image and a
+# LAB_DATA_DIR-bound `lab up --profile ci` path that does not exist yet in
+# Phase 1. The full-stack CI lane is the Phase-3 deliverable; this workflow
+# only proves the golden-set restore mechanism (budget-gated full copy, format
+# lock, real+complete data) end to end.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_ref:
+        description: "GHCR ref of a pre-baked golden image (scripts/snapshot/bake-golden-image.sh)"
+        required: true
+      db_user:
+        description: "App DB user baked into the golden set"
+        required: false
+        default: "spryker"
+      db_password:
+        description: "App DB password baked into the golden set"
+        required: false
+        default: "secret"
+      db_name:
+        description: "App DB name baked into the golden set"
+        required: false
+        default: "eu-docker"
+      restore_budget_seconds:
+        description: "Fail the restore if the full copy exceeds this many seconds"
+        required: false
+        default: "120"
+
+jobs:
+  seed-and-assert:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_REF: ${{ inputs.image_ref }}
+      LAB_RESTORE_BUDGET_SECONDS: ${{ inputs.restore_budget_seconds }}
+      DB_USER: ${{ inputs.db_user }}
+      DB_PASSWORD: ${{ inputs.db_password }}
+      DB_NAME: ${{ inputs.db_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The `runner` context isn't available in job-level `env:`, so DATA_DIR
+      # is resolved from the runner's own $RUNNER_TEMP and exported via
+      # $GITHUB_ENV for every later step instead.
+      - name: Resolve data dir
+        run: echo "DATA_DIR=${RUNNER_TEMP}/labdata" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Restore golden set from baked layer (honest full copy, budget-gated — amendment 1)
+        run: bash scripts/snapshot/ci-restore.sh
+
+      - name: Write the datastores-only compose file (images pinned from the restored manifest)
+        run: |
+          MANIFEST="$DATA_DIR/manifest.json"
+          DB_IMG=$(jq -r '.images.db' "$MANIFEST")
+          SESSION_IMG=$(jq -r '.images.session' "$MANIFEST")
+          KVS_IMG=$(jq -r '.images.key_value_store' "$MANIFEST")
+          SEARCH_IMG=$(jq -r '.images.os' "$MANIFEST")
+          cat > ci-compose.yml <<EOF
+          services:
+            database:
+              image: ${DB_IMG}
+              volumes:
+                - ${DATA_DIR}/db:/var/lib/mysql
+              healthcheck:
+                test: ["CMD", "mariadb-admin", "ping", "-h", "localhost", "-u${DB_USER}", "-p${DB_PASSWORD}"]
+                interval: 10s
+                timeout: 5s
+                retries: 12
+            session:
+              image: ${SESSION_IMG}
+              command: ["valkey-server", "--save", "1", "1", "--dir", "/data"]
+              volumes:
+                - ${DATA_DIR}/session:/data
+            key_value_store:
+              image: ${KVS_IMG}
+              command: ["valkey-server", "--save", "1", "1", "--dir", "/data"]
+              volumes:
+                - ${DATA_DIR}/key_value_store:/data
+            search:
+              image: ${SEARCH_IMG}
+              environment:
+                discovery.type: single-node
+                DISABLE_SECURITY_PLUGIN: "true"
+                OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+              volumes:
+                - ${DATA_DIR}/os:/usr/share/opensearch/data
+              ports:
+                - "9200:9200"
+          EOF
+          cat ci-compose.yml
+
+      - name: Pull datastore images
+        run: docker compose -f ci-compose.yml pull
+
+      - name: Build lab and format-lock verify BEFORE boot (amendment 2 — same guard as the host path)
+        run: |
+          go build -o lab ./cmd/lab
+          ./lab snapshot verify --manifest "$DATA_DIR/manifest.json" --compose ci-compose.yml
+
+      - name: Boot the datastores-only stack
+        run: docker compose -f ci-compose.yml up -d --wait
+
+      - name: Assert OpenSearch reached green and the page index is complete
+        run: |
+          for _ in $(seq 1 180); do
+            curl -fsS http://localhost:9200/_cluster/health | grep -q '"status":"green"' && break
+            sleep 1
+          done
+          curl -fsS http://localhost:9200/_cluster/health | grep -q '"status":"green"'
+          # amendment 5: the page index specifically — a global _count can green
+          # on a leftover index even when the page index itself is empty.
+          DOCS=$(curl -fsS "http://localhost:9200/*page*/_count" | jq -r .count)
+          echo "CI seeded page_doc_count=$DOCS"
+          test "$DOCS" -gt 0
+
+      - name: Assert MariaDB has real product data
+        run: |
+          docker compose -f ci-compose.yml exec -T database \
+            mariadb -N -B -u"$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" \
+            -e "select count(*) from spy_product" | grep -vqx 0
