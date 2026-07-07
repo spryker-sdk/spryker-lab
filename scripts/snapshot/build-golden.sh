@@ -129,14 +129,39 @@ log "install+publish took ${INSTALL_PUBLISH_SECONDS}s"
 # a `curl | php` pipe silently handing php an empty/partial body that would
 # parse to a false "0 messages, fully drained".
 log "checking broker queue depth (must be fully drained before snapshot)"
-QDEPTH=$("$LAB" exec --out "$OUT" --store "$STORE" -- sh -lc '
-  set -e
-  curl -fsS -u "$SPRYKER_BROKER_API_USERNAME:$SPRYKER_BROKER_API_PASSWORD" \
-    "http://$SPRYKER_BROKER_API_HOST:$SPRYKER_BROKER_API_PORT/api/queues/$SPRYKER_BROKER_NAMESPACE" \
-    -o /tmp/lab-golden-queues.json
-  php -r "\$q=json_decode(file_get_contents(\"/tmp/lab-golden-queues.json\"),true);\$s=0;foreach((array)\$q as \$x)\$s+=(int)\$x[\"messages\"];echo \$s;"
-') || die "broker queue-depth probe failed"
-[ "${QDEPTH:-}" = "0" ] || die "broker not drained (messages=${QDEPTH:-unknown}) — refusing to snapshot"
+# The publish chain keeps producing while it drains (event queues fan out into
+# sync.* queues), so a single post-drain reading races against in-flight
+# messages. Poll to zero within a hard budget instead: between polls, re-run
+# one-shot workers to keep consuming. Zero progress across consecutive polls
+# with a non-zero depth still hard-fails — a stuck queue must never be
+# snapshotted (that is the amendment-5 gate, only made race-proof).
+DRAIN_BUDGET_SECONDS="${DRAIN_BUDGET_SECONDS:-1200}"
+drain_deadline=$(( $(date +%s) + DRAIN_BUDGET_SECONDS ))
+QDEPTH=""
+prev_depth=""
+stalled=0
+while :; do
+  QDEPTH=$("$LAB" exec --out "$OUT" --store "$STORE" -- sh -lc '
+    set -e
+    curl -fsS -u "$SPRYKER_BROKER_API_USERNAME:$SPRYKER_BROKER_API_PASSWORD" \
+      "http://$SPRYKER_BROKER_API_HOST:$SPRYKER_BROKER_API_PORT/api/queues/$SPRYKER_BROKER_NAMESPACE" \
+      -o /tmp/lab-golden-queues.json
+    php -r "\$q=json_decode(file_get_contents(\"/tmp/lab-golden-queues.json\"),true);\$s=0;foreach((array)\$q as \$x)\$s+=(int)\$x[\"messages\"];echo \$s;"
+  ') || die "broker queue-depth probe failed"
+  [ "$QDEPTH" = "0" ] && break
+  if [ "$QDEPTH" = "${prev_depth:-}" ]; then
+    stalled=$((stalled + 1))
+  else
+    stalled=0
+  fi
+  [ "$stalled" -ge 3 ] && die "broker not draining (stuck at messages=$QDEPTH) — refusing to snapshot"
+  [ "$(date +%s)" -ge "$drain_deadline" ] && die "broker not drained within ${DRAIN_BUDGET_SECONDS}s (messages=$QDEPTH) — refusing to snapshot"
+  prev_depth="$QDEPTH"
+  log "queue depth $QDEPTH — draining (one-shot worker pass)"
+  "$LAB" console --out "$OUT" --store "$STORE" queue:worker:start --stop-when-empty \
+    || die "queue drain failed"
+done
+log "broker fully drained (0 messages)"
 
 # 4) Assert REAL data + COMPLETE index BEFORE snapshot (never trust exit 0
 # alone). The DB is queried via the database service directly — never by

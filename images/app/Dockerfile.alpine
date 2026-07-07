@@ -56,6 +56,12 @@ RUN set -eu; \
 # Placed AFTER the ext-compile layers so it never invalidates that (~20 min) cache.
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
+# Full procps ps: Spryker's queue ProcessManager liveness-checks its worker
+# children via `ps -p <pid>`, which BusyBox ps does not support — without this
+# the worker believes every child died and the queues never drain. Placed after
+# the ext-compile layers so it never invalidates that (~20 min) cache.
+RUN apk add --no-cache procps-ng
+
 # Front controllers live under /app/public/<App>; the code mount provides them.
 WORKDIR /app
 
