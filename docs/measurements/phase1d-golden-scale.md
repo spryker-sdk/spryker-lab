@@ -61,3 +61,12 @@ between ~8 and ~120 (endpoint-security scans), so wall-clock timings are worst-c
   the app image (BusyBox `ps -p` broke the queue worker's process manager), an
   unacked-aware drain gate, and `env_file` wiring so the generated app secrets actually
   reach the containers.
+
+## Deferred Phase-1f acceptances (run against the seeded stack, 2026-07-07)
+
+| 1f task | Result | Evidence |
+|---|---|---|
+| Task 2 — P&S drains via the worker service alone | **PASS** | `publish:trigger-events` → 11,112 messages → 0 in 40 s, no manual worker start |
+| Task 3 — scheduler | **PASS** | `lab jobs run oms:check-condition` exit 0; supercronic fires both OMS jobs at exact 1-min cadence, `job succeeded` |
+| Task 4 — assets | **PASS** | cleared `public/Yves/assets` → `lab assets` exit 0 → 14 MB built → `yves_default.critical.css` HTTP 200 via proxy → second `lab up` does NOT re-trigger |
+| Task 5 — usability smoke | **PASS** (order-advance N/A) | product renamed in DB → `publish:trigger-events` → search hit in 5 s → storefront search page 200 renders the new name. The demo dataset seeds zero `spy_sales_order` rows, so there is no order for `oms:check-timeout` to advance; the job itself runs green every minute (worker log `job succeeded`). |
