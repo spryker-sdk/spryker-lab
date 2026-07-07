@@ -105,7 +105,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		out := fs.String("out", ".lab", "output directory")
 		noBrokerInit := fs.Bool("no-broker-init", false, "skip broker vhost/user/permissions provisioning and queue:setup")
 		noAssets := fs.Bool("no-assets", false, "skip the first-boot frontend assets build check/trigger")
+		seed := fs.Bool("seed", false, "CoW-clone a golden data set into the stack's data dirs before boot (Phase 1d)")
+		golden := fs.String("golden", "", "golden-set version to seed (default: newest set matching the running DB engine)")
+		migrate := fs.Bool("migrate", false, "apply pending migrations after a seeded boot instead of only warning (requires --seed)")
 		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *migrate && !*seed {
+			fmt.Fprintln(stderr, "error: --migrate requires --seed")
 			return 2
 		}
 		if *deployPath == "" {
@@ -134,6 +141,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "error: create data dir %s: %v\n", key, err)
 				return 1
 			}
+		}
+		// Golden-set seeding (Phase 1d Task 8): CoW-clone a golden data set
+		// into the just-created data dirs BEFORE the stack boots, so the
+		// sidecars start from real, warm data instead of an empty install.
+		// generate.Generate has already emitted <out>/compose.yml above with
+		// digest-pinned images, which is exactly the format-lock comparison
+		// input seedStack needs — the stack itself is not up yet, so this
+		// must read the image refs off disk rather than inspecting running
+		// containers. goldenManifest stays nil when --seed is not given,
+		// gating the post-boot migration check below.
+		var goldenManifest *snapshot.Manifest
+		if *seed {
+			man, err := seedStack(defaultGoldenRoot(), *golden, filepath.Join(*out, "compose.yml"), dataDir, stdout, stderr)
+			if err != nil {
+				fmt.Fprintf(stderr, "error: %v\n", err)
+				return 1
+			}
+			goldenManifest = man
 		}
 		wd, err := os.Getwd()
 		if err != nil {
@@ -167,6 +192,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err := runBrokerInit(cfg, project, *out, os.Stdin, stdout, stderr); err != nil {
 				fmt.Fprintf(stderr, "error: %v\n", err)
 				return 1
+			}
+		}
+		// Post-boot migration staleness check (Phase 1d Task 8b): only when
+		// the stack was seeded from a golden set, since a from-scratch
+		// install already runs the suite's own current schema. The golden
+		// data's schema may be older than the suite checkout serving it —
+		// checkMigrations warns (or, with --migrate, applies) accordingly.
+		if goldenManifest != nil {
+			if code := checkMigrations(goldenManifest, *migrate, cfg, project, *out, filepath.Dir(*deployPath), os.Stdin, stdout, stderr); code != 0 {
+				return code
 			}
 		}
 		// First-boot frontend assets build (Task 4): a stack whose suite
@@ -276,7 +311,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAssetsCmd(args[1:], stdout, stderr)
 	case "snapshot":
 		if len(args) < 2 {
-			fmt.Fprintln(stderr, "usage: lab snapshot <build|list> [flags]")
+			fmt.Fprintln(stderr, "usage: lab snapshot <build|list|verify> [flags]")
 			return 2
 		}
 		switch args[1] {
@@ -294,8 +329,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			l := snapshot.NewLayout(defaultGoldenRoot())
 			fmt.Fprintf(stdout, "golden-set root: %s\n", l.Root)
 			return 0
+		case "verify":
+			return runSnapshotVerify(args[2:], stdout, stderr)
 		default:
-			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list\n", args[1])
+			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list|verify\n", args[1])
 			return 2
 		}
 	default:
@@ -489,7 +526,11 @@ func gitSHA(dir string) string {
 }
 
 // dockerInspect wraps `docker image inspect` for snapshot.ResolveStoreDigests.
-func dockerInspect(image string) ([]byte, error) {
+// A package-level var (not a plain func), following the runCmd/runCmdOutput/
+// runExecPlan seam style, so `lab up --seed`'s and `lab snapshot verify`'s
+// format-lock checks (cmd/lab/seed.go) can be exercised in tests without a
+// real docker daemon.
+var dockerInspect = func(image string) ([]byte, error) {
 	return osexec.Command("docker", "image", "inspect", image).Output()
 }
 
