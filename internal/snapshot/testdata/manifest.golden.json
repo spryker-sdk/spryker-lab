@@ -1,0 +1,26 @@
+{
+  "version": "2026-07-02-mariadb",
+  "engine": "mariadb",
+  "suite_sha": "abc1234",
+  "built_at": "2026-07-02T06:00:00Z",
+  "images": {
+    "db": "mariadb@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "key_value_store": "valkey/valkey@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "os": "opensearchproject/opensearch@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "session": "valkey/valkey@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "metrics": {
+    "install_publish_seconds": 540,
+    "snapshot_seconds": 12,
+    "restore_seconds": 3,
+    "size_bytes": {
+      "db": 1600000000,
+      "key_value_store": 90000000,
+      "os": 2300000000,
+      "session": 40000000
+    },
+    "total_size_bytes": 4030000000,
+    "search_doc_count": 128540,
+    "search_green": true
+  }
+}
