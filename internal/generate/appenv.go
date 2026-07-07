@@ -115,6 +115,12 @@ func SprykerEnv(c *deploy.Config) string {
 		// config_default.php:458).
 		{"SPRYKER_DYNAMIC_STORE_MODE", string(c.Image.Environment["SPRYKER_DYNAMIC_STORE_MODE"])},
 		{"SPRYKER_CURRENT_REGION", region},
+		// The stock install recipe (config/install/docker.yml) interpolates
+		// SPRYKER_REGION into the demo-data import config path
+		// (data/import/local/full_${SPRYKER_REGION}.yml); DockerSDK's own
+		// generator emits both SPRYKER_CURRENT_REGION and SPRYKER_REGION
+		// (common.env.twig), so Lab must too.
+		{"SPRYKER_REGION", region},
 
 		{"SPRYKER_DB_ENGINE", c.Services.Database.Engine},
 		{"SPRYKER_DB_HOST", "database"},

@@ -38,6 +38,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -116,6 +117,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -194,6 +196,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -272,6 +275,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -350,6 +354,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -428,6 +433,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -506,6 +512,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -584,6 +591,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -662,6 +670,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -769,6 +778,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
@@ -892,6 +902,7 @@ services:
             SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
             SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
             SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
+            SPRYKER_REGION: EU
             SPRYKER_SEARCH_HOST: search
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"

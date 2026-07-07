@@ -21,6 +21,12 @@ func TestSprykerEnv_Golden(t *testing.T) {
 
 		"SPRYKER_DYNAMIC_STORE_MODE=true",
 		"SPRYKER_CURRENT_REGION=EU",
+		// The stock install recipe (config/install/docker.yml) interpolates
+		// SPRYKER_REGION into the demo-data import config path
+		// (data/import/local/full_${SPRYKER_REGION}.yml); DockerSDK's
+		// generator emits both SPRYKER_CURRENT_REGION and SPRYKER_REGION, so
+		// Lab must too.
+		"SPRYKER_REGION=EU",
 		"SPRYKER_DB_ENGINE=mysql",
 		"SPRYKER_DB_HOST=database",
 		"SPRYKER_DB_PORT=3306",
