@@ -119,7 +119,13 @@ func AppServices(c *deploy.Config) map[string]composeService {
 				"./caddy/" + name + ".Caddyfile:/etc/frankenphp/Caddyfile:ro",
 			},
 			Environment: env,
-			DependsOn:   sidecarNames,
+			// The generated app secrets (EnsureAppSecrets — customer
+			// remember-me, etc.) live only in env/spryker.env, never inlined
+			// here; without this every app container's SPRYKER_*_SECRET is
+			// empty and Symfony's SignatureHasher 500s ("A non-empty secret
+			// is required").
+			EnvFile:   []string{"./env/spryker.env"},
+			DependsOn: sidecarNames,
 			// default + the external lab-shared network the front-proxy
 			// routes over (amendment 2); `lab up` creates lab-shared
 			// (Task 6). No host ports: the shared proxy reaches every app
@@ -155,7 +161,11 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		Volumes:     []string{"${SUITE_DIR:-../suite}:/app"},
 		WorkingDir:  "/app",
 		Environment: cliEnv,
-		DependsOn:   sidecarNames,
+		// Same generated-secrets contract as the app services: console
+		// commands run via `lab exec`/`lab console` need the same
+		// SPRYKER_*_SECRET values the containers serving HTTP traffic get.
+		EnvFile:   []string{"./env/spryker.env"},
+		DependsOn: sidecarNames,
 		// The cli service is a console/composer worker, not a routed
 		// entry-point: it never joins lab-shared (amendment 4).
 		Networks: []string{"default"},
@@ -189,7 +199,12 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		// unbounded memory, so it keeps the image's 512M default like the
 		// app-* services).
 		Environment: workerEnv,
-		DependsOn:   sidecarNames,
+		// Same generated-secrets contract as cli/app-*: queue consumers that
+		// touch customer data (e.g. remember-me token handling) need the
+		// same SPRYKER_*_SECRET values, not just the shared, non-secret
+		// SprykerEnv lines.
+		EnvFile:   []string{"./env/spryker.env"},
+		DependsOn: sidecarNames,
 		// A console/queue worker, not a routed entry-point: it never joins
 		// lab-shared (mirrors the cli service, amendment 4).
 		Networks: []string{"default"},

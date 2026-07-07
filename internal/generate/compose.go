@@ -19,12 +19,23 @@ type composeService struct {
 	Image       string            `yaml:"image"`
 	Command     []string          `yaml:"command,omitempty"`
 	Environment map[string]string `yaml:"environment,omitempty"`
-	Volumes     []string          `yaml:"volumes,omitempty"`
-	WorkingDir  string            `yaml:"working_dir,omitempty"`
-	DependsOn   []string          `yaml:"depends_on,omitempty"`
-	Networks    []string          `yaml:"networks,omitempty"`
-	Restart     string            `yaml:"restart,omitempty"`
-	Healthcheck *composeHealth    `yaml:"healthcheck,omitempty"`
+	// EnvFile names compose-spec's `env_file` sources, relative to the
+	// compose file's own directory (same "./" form as the Caddyfile/crontab/
+	// mariadb.cnf mounts below). Generate() writes the generated app secrets
+	// (EnsureAppSecrets) into env/spryker.env alongside compose.yml — a
+	// service only picks those secrets up by listing that path here;
+	// otherwise the file is written but never consumed (the bug this field
+	// fixes: SPRYKER_CUSTOMER_REMEMBER_ME_SECRET etc. silently empty in every
+	// container). Compose's own precedence (`environment:` wins over
+	// `env_file:` on overlapping keys) keeps the per-endpoint inline values
+	// above authoritative.
+	EnvFile     []string       `yaml:"env_file,omitempty"`
+	Volumes     []string       `yaml:"volumes,omitempty"`
+	WorkingDir  string         `yaml:"working_dir,omitempty"`
+	DependsOn   []string       `yaml:"depends_on,omitempty"`
+	Networks    []string       `yaml:"networks,omitempty"`
+	Restart     string         `yaml:"restart,omitempty"`
+	Healthcheck *composeHealth `yaml:"healthcheck,omitempty"`
 	// Profiles gates a service behind `docker compose --profile <name> ...`
 	// (Task 4's one-shot "assets" builder): compose never starts a
 	// profile-gated service on a bare `up`/`up --wait`, only on an explicit

@@ -55,6 +55,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-backend-api-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -134,6 +136,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-backend-gateway-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -213,6 +217,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-backoffice-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -292,6 +298,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-date-time-configurator-example.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -371,6 +379,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-glue-backend-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -450,6 +460,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-glue-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -529,6 +541,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-glue-storefront-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -608,6 +622,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-mp-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -687,6 +703,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./caddy/app-yves-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
@@ -794,6 +812,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
         working_dir: /app
@@ -918,6 +938,8 @@ services:
             SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
+        env_file:
+            - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
             - ./crontab:/etc/lab/crontab:ro

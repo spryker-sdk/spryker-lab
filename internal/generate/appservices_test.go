@@ -202,6 +202,46 @@ func TestAssetsService_NodeImageProfileBuildCommand(t *testing.T) {
 	}
 }
 
+// TestAppServices_EnvFileConsumesGeneratedSecrets proves the fix for the
+// Phase-1d seeded-boot finding: Generate() writes the generated app secrets
+// (EnsureAppSecrets — SPRYKER_CUSTOMER_REMEMBER_ME_SECRET etc.) into
+// env/spryker.env, but no service actually consumed that file — every
+// app-*, cli, and worker service only got the shared SprykerEnv lines
+// inlined via `environment:`, so the secrets were empty in every container
+// and a seeded Yves page 500s ("A non-empty secret is required",
+// SignatureHasher). Every app-*, cli, and worker service must carry
+// `env_file: [./env/spryker.env]`; assets (a stock node:24 one-shot builder
+// with no PHP/Spryker runtime) and the backing-service sidecars must not.
+func TestAppServices_EnvFileConsumesGeneratedSecrets(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	wantEnvFile := []string{"./env/spryker.env"}
+
+	svcs := AppServices(c)
+	for name, svc := range svcs {
+		if len(svc.EnvFile) != 1 || svc.EnvFile[0] != wantEnvFile[0] {
+			t.Errorf("service %q env_file = %v, want %v", name, svc.EnvFile, wantEnvFile)
+		}
+	}
+
+	assets := AssetsService()
+	if len(assets.EnvFile) != 0 {
+		t.Errorf("assets env_file = %v, want none (node:24 one-shot builder has no Spryker runtime)", assets.EnvFile)
+	}
+
+	sidecars, err := sidecarServices(c, "/tmp/lab-data")
+	if err != nil {
+		t.Fatalf("sidecarServices: %v", err)
+	}
+	for name, svc := range sidecars {
+		if len(svc.EnvFile) != 0 {
+			t.Errorf("sidecar %q env_file = %v, want none", name, svc.EnvFile)
+		}
+	}
+}
+
 func TestAppServiceNames_SortedAppSlugsOnly(t *testing.T) {
 	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
 	if err != nil {
