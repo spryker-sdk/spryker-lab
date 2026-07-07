@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"spryker-lab/internal/generate"
+	"spryker-lab/internal/snapshot"
 	"spryker-lab/internal/stack"
 )
 
@@ -543,6 +544,88 @@ func TestRun_SnapshotBuild_BadFlag_Fails(t *testing.T) {
 	code := run([]string{"snapshot", "build", "--nope"}, &out, &errBuf)
 	if code != 2 {
 		t.Fatalf("expected exit 2 for unparseable flag, got %d (stdout=%q stderr=%q)", code, out.String(), errBuf.String())
+	}
+}
+
+// writeTestGolden writes a minimal valid golden-set manifest under root/version
+// via LAB_GOLDEN_ROOT, so `snapshot list`/`snapshot prune` end-to-end tests
+// have real sets to read without ever touching $HOME/.lab/golden.
+func writeTestGolden(t *testing.T, root, version string) {
+	t.Helper()
+	l := snapshot.NewLayout(root)
+	if err := os.MkdirAll(l.SetDir(version), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := "@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	imgs := map[string]string{"db": "m" + d, "session": "v" + d, "key_value_store": "v" + d, "os": "o" + d}
+	if err := snapshot.WriteManifest(l, version, "mariadb", "sha", imgs, snapshot.Metrics{TotalSizeBytes: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRun_SnapshotList_EmptyRoot_PrintsNoSets(t *testing.T) {
+	t.Setenv("LAB_GOLDEN_ROOT", t.TempDir())
+	var out, errBuf bytes.Buffer
+	code := run([]string{"snapshot", "list"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "no golden sets under") {
+		t.Fatalf("expected the empty-root line, got %q", out.String())
+	}
+}
+
+func TestRun_SnapshotList_RealSets_Prints(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LAB_GOLDEN_ROOT", root)
+	writeTestGolden(t, root, "2026-07-01-mariadb")
+	var out, errBuf bytes.Buffer
+	code := run([]string{"snapshot", "list"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "2026-07-01-mariadb") || !strings.Contains(out.String(), "engine=mariadb") {
+		t.Fatalf("expected the golden set line, got %q", out.String())
+	}
+}
+
+func TestRun_SnapshotPrune_RemovesOlderThanKeep(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LAB_GOLDEN_ROOT", root)
+	writeTestGolden(t, root, "2026-05-01-mariadb")
+	writeTestGolden(t, root, "2026-07-01-mariadb")
+	var out, errBuf bytes.Buffer
+	code := run([]string{"snapshot", "prune", "--keep", "1"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "removed 2026-05-01-mariadb") {
+		t.Fatalf("expected the removed set to be reported, got %q", out.String())
+	}
+	l := snapshot.NewLayout(root)
+	if _, err := os.Stat(l.SetDir("2026-05-01-mariadb")); !os.IsNotExist(err) {
+		t.Errorf("expected 2026-05-01-mariadb to be removed from disk")
+	}
+	if _, err := os.Stat(l.SetDir("2026-07-01-mariadb")); err != nil {
+		t.Errorf("expected 2026-07-01-mariadb to survive: %v", err)
+	}
+}
+
+// TestRun_SnapshotPrune_KeepZero_Fails proves the cmd layer surfaces the
+// refuse-to-delete-everything guard as a usage error (exit 2), not a runtime
+// failure (exit 1) — and never calls into PruneGolden at all.
+func TestRun_SnapshotPrune_KeepZero_Fails(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LAB_GOLDEN_ROOT", root)
+	writeTestGolden(t, root, "2026-07-01-mariadb")
+	var out, errBuf bytes.Buffer
+	code := run([]string{"snapshot", "prune", "--keep", "0"}, &out, &errBuf)
+	if code != 2 {
+		t.Fatalf("expected exit 2, got %d (stdout=%q stderr=%q)", code, out.String(), errBuf.String())
+	}
+	l := snapshot.NewLayout(root)
+	if _, err := os.Stat(l.SetDir("2026-07-01-mariadb")); err != nil {
+		t.Errorf("expected the set to survive a refused prune: %v", err)
 	}
 }
 

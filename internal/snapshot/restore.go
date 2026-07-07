@@ -1,11 +1,6 @@
 package snapshot
 
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
-)
+import "fmt"
 
 // VerifyGoldenForStack refuses to seed unless every physical store's recorded
 // image digest matches the image the current stack will boot. Physical data
@@ -36,33 +31,25 @@ func VerifyGoldenForStack(m *Manifest, runningImages map[string]string) error {
 //
 // It is exported (rather than living only in cmd/lab) so Task 10's
 // list/prune lifecycle work can reuse or replace the underlying scan without
-// cmd/lab needing to change; a manifest that fails to read or parse is
-// skipped rather than aborting the scan, since a corrupt/partial golden set
-// must not block selecting a good one. Returns an error — never a silent
-// empty version — when no matching set exists.
+// cmd/lab needing to change. It is built on top of ListGolden (Task 10) —
+// one manifest-reading implementation, not two — so a corrupt/partial golden
+// set (skipped by ListGolden) never blocks selecting a good one. ListGolden
+// already returns its sets sorted ascending by version, so the last matching
+// entry seen is the lexical max. Returns an error — never a silent empty
+// version — when no matching set exists.
 func NewestGolden(l Layout, engine string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(l.Root, "*", "manifest.json"))
+	sets, err := ListGolden(l)
 	if err != nil {
 		return "", fmt.Errorf("list golden sets under %s: %w", l.Root, err)
 	}
-	var versions []string
-	for _, mp := range matches {
-		b, err := os.ReadFile(mp)
-		if err != nil {
-			continue
+	var newest string
+	for _, m := range sets {
+		if m.Engine == engine {
+			newest = m.Version
 		}
-		man, err := ParseManifest(b)
-		if err != nil {
-			continue
-		}
-		if man.Engine != engine {
-			continue
-		}
-		versions = append(versions, man.Version)
 	}
-	if len(versions) == 0 {
+	if newest == "" {
 		return "", fmt.Errorf("no golden set for engine %q found under %s", engine, l.Root)
 	}
-	sort.Strings(versions)
-	return versions[len(versions)-1], nil
+	return newest, nil
 }

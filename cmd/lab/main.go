@@ -311,7 +311,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAssetsCmd(args[1:], stdout, stderr)
 	case "snapshot":
 		if len(args) < 2 {
-			fmt.Fprintln(stderr, "usage: lab snapshot <build|list|verify> [flags]")
+			fmt.Fprintln(stderr, "usage: lab snapshot <build|list|prune|verify> [flags]")
 			return 2
 		}
 		switch args[1] {
@@ -327,12 +327,49 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return runSnapshotBuild(*version, *suite, *out, stdout, stderr)
 		case "list":
 			l := snapshot.NewLayout(defaultGoldenRoot())
-			fmt.Fprintf(stdout, "golden-set root: %s\n", l.Root)
+			sets, err := snapshot.ListGolden(l)
+			if err != nil {
+				fmt.Fprintf(stderr, "error: %v\n", err)
+				return 1
+			}
+			if len(sets) == 0 {
+				fmt.Fprintf(stdout, "no golden sets under %s\n", l.Root)
+				return 0
+			}
+			for _, m := range sets {
+				fmt.Fprintf(stdout, "%s  engine=%s  suite=%s  %d bytes  docs=%d  built=%s\n",
+					m.Version, m.Engine, m.SuiteSHA, m.Metrics.TotalSizeBytes, m.Metrics.SearchDocCount, m.BuiltAt)
+			}
+			return 0
+		case "prune":
+			fs := flag.NewFlagSet("snapshot prune", flag.ContinueOnError)
+			fs.SetOutput(stderr)
+			keep := fs.Int("keep", 2, "number of newest golden sets to keep")
+			if err := fs.Parse(args[2:]); err != nil {
+				return 2
+			}
+			if *keep < 1 {
+				fmt.Fprintln(stderr, "error: --keep must be at least 1 (refusing to delete every golden set)")
+				return 2
+			}
+			l := snapshot.NewLayout(defaultGoldenRoot())
+			removed, err := snapshot.PruneGolden(l, *keep, stderr)
+			if err != nil {
+				fmt.Fprintf(stderr, "error: %v\n", err)
+				return 1
+			}
+			if len(removed) == 0 {
+				fmt.Fprintf(stdout, "nothing to prune under %s (keep=%d)\n", l.Root, *keep)
+				return 0
+			}
+			for _, m := range removed {
+				fmt.Fprintf(stdout, "removed %s (%d bytes)\n", m.Version, m.Metrics.TotalSizeBytes)
+			}
 			return 0
 		case "verify":
 			return runSnapshotVerify(args[2:], stdout, stderr)
 		default:
-			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list|verify\n", args[1])
+			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list|prune|verify\n", args[1])
 			return 2
 		}
 	default:
