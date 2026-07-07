@@ -219,7 +219,9 @@ log "quiesce (lab down --timeout 120)"
 "$LAB" down --out "$OUT" --timeout 120 || die "lab down failed"
 
 # 6) Measure sizes + CoW-copy each physical dir into the golden store (TIMED).
-declare -A SRC=( [db]="$SCRATCH/db" [session]="$SCRATCH/session" [key_value_store]="$SCRATCH/key_value_store" [os]="$SCRATCH/os" )
+# Every store's source is $SCRATCH/<store> — plain interpolation, no
+# associative array: macOS's default bash 3.2 has no `declare -A` and parses
+# `[db]=…` as an arithmetic subscript (→ "db: unbound variable" under set -u).
 log "snapshot physical dirs -> $GOLDEN"
 s0=$(date +%s)
 : > "$GOLDEN/metrics.env"
@@ -229,7 +231,7 @@ TOTAL=0
 # LAB_DATA_DIR binding surfaces as this clear message, never as a raw
 # find/du error from a probe below.
 for store in db session key_value_store os; do
-  [ -d "${SRC[$store]}" ] || die "expected data dir missing: ${SRC[$store]} (check lab up's LAB_DATA_DIR binding)"
+  [ -d "$SCRATCH/$store" ] || die "expected data dir missing: $SCRATCH/$store (check lab up's LAB_DATA_DIR binding)"
 done
 
 # Valkey persistence asserted, not hoped: after quiesce the KV store must
@@ -245,7 +247,7 @@ SESSION_RDB=$(find "$SCRATCH/session" -name '*.rdb' 2>/dev/null | head -1 || tru
 [ -n "$SESSION_RDB" ] || die "session RDB file missing after quiesce"
 
 for store in db session key_value_store os; do
-  src="${SRC[$store]}"
+  src="$SCRATCH/$store"
   sz=$(du -sk "$src" | awk '{print $1*1024}')
   TOTAL=$((TOTAL + sz))
   echo "SIZE_${store}_BYTES=$sz" >> "$GOLDEN/metrics.env"
