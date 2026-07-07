@@ -15,9 +15,10 @@ import (
 // shared front-proxy's own compose file (proxy.compose.yml, Task 6 —
 // consumed by internal/stack's FrontProxyUpArgs/FrontProxyDownArgs), and the
 // supercronic crontab (Task 3) the worker service mounts read-only at
-// /etc/lab/crontab.
-func Generate(c *deploy.Config, outDir string) error {
-	compose, err := Compose(c)
+// /etc/lab/crontab. dataDir is threaded straight through to Compose — see
+// its doc comment.
+func Generate(c *deploy.Config, outDir, dataDir string) error {
+	compose, err := Compose(c, dataDir)
 	if err != nil {
 		return err
 	}

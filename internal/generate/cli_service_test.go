@@ -13,7 +13,7 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	out, err := Compose(c)
+	out, err := Compose(c, "/tmp/lab-data")
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}

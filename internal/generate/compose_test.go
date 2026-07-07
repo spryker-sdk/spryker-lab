@@ -19,7 +19,7 @@ func TestCompose_Golden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c)
+	got, err := Compose(c, "/tmp/lab-data")
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestCompose_AssetsServiceMergedAndPinned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c)
+	got, err := Compose(c, "/tmp/lab-data")
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -73,6 +73,81 @@ func TestCompose_AssetsServiceMergedAndPinned(t *testing.T) {
 	}
 }
 
+// TestCompose_DataDirBindMounts proves the four datastore sidecars' data
+// dirs are bound as literal absolute host paths under the caller-provided
+// dataDir (Task 0 / Phase 1d contract): no runtime "${...}" interpolation,
+// since the generated compose is already machine-specific via digest
+// pinning and an unset var would break `docker compose exec`. The broker is
+// deliberately excluded — its state is re-created by broker-init every
+// `lab up`, never carried in a golden snapshot.
+func TestCompose_DataDirBindMounts(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Compose(c, "/tmp/lab-data")
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Volumes []string `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("emitted compose not valid YAML: %v", err)
+	}
+	want := map[string]string{
+		"database":        "/tmp/lab-data/db:/var/lib/mysql",
+		"session":         "/tmp/lab-data/session:/data",
+		"key_value_store": "/tmp/lab-data/key_value_store:/data",
+		"search":          "/tmp/lab-data/os:/usr/share/opensearch/data",
+	}
+	for svc, vol := range want {
+		found := false
+		for _, v := range parsed.Services[svc].Volumes {
+			if v == vol {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("service %q volumes = %v, want to include %q", svc, parsed.Services[svc].Volumes, vol)
+		}
+	}
+	for _, v := range parsed.Services["broker"].Volumes {
+		if strings.HasPrefix(v, "/tmp/lab-data/") {
+			t.Errorf("broker unexpectedly has a dataDir bind mount: %v", parsed.Services["broker"].Volumes)
+		}
+	}
+}
+
+// TestCompose_OpenSearchHeapExplicit512m proves amendment 10: the golden
+// build/seeded boot must set the OpenSearch JVM heap deliberately (512m,
+// the starting point pending measurement evidence) rather than leaving the
+// prior 256m placeholder.
+func TestCompose_OpenSearchHeapExplicit512m(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Compose(c, "/tmp/lab-data")
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Environment map[string]string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("emitted compose not valid YAML: %v", err)
+	}
+	want := "-Xms512m -Xmx512m"
+	if got := parsed.Services["search"].Environment["OPENSEARCH_JAVA_OPTS"]; got != want {
+		t.Errorf("search OPENSEARCH_JAVA_OPTS = %q, want %q", got, want)
+	}
+}
+
 // TestCompose_DigestResolveError proves amendment 6's "never emit an
 // unpinned ref silently" contract: if the local daemon can't resolve one of
 // the emitted images, Compose must fail with an error naming that image
@@ -90,7 +165,7 @@ func TestCompose_DigestResolveError(t *testing.T) {
 		}
 		return prev(ref)
 	}
-	if _, err := Compose(c); err == nil {
+	if _, err := Compose(c, "/tmp/lab-data"); err == nil {
 		t.Fatal("expected error, got nil")
 	} else if !strings.Contains(err.Error(), BrokerImage) {
 		t.Errorf("error %q does not name the missing image %q", err, BrokerImage)

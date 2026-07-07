@@ -17,7 +17,7 @@ func TestGenerate_WritesValidFiles(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	out := t.TempDir()
-	if err := Generate(c, out); err != nil {
+	if err := Generate(c, out, "/tmp/lab-data"); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	for _, rel := range []string{"compose.yml", "env/app.env", "Caddyfile"} {
@@ -49,7 +49,7 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	out := t.TempDir()
-	if err := Generate(c, out); err != nil {
+	if err := Generate(c, out, "/tmp/lab-data"); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	for _, rel := range []string{
@@ -155,14 +155,14 @@ func TestGenerate_SecretsStableAcrossReruns(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	out := t.TempDir()
-	if err := Generate(c, out); err != nil {
+	if err := Generate(c, out, "/tmp/lab-data"); err != nil {
 		t.Fatalf("Generate (1st): %v", err)
 	}
 	first, err := os.ReadFile(filepath.Join(out, "env", "spryker.env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Generate(c, out); err != nil {
+	if err := Generate(c, out, "/tmp/lab-data"); err != nil {
 		t.Fatalf("Generate (2nd): %v", err)
 	}
 	second, err := os.ReadFile(filepath.Join(out, "env", "spryker.env"))

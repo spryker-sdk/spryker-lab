@@ -51,7 +51,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -129,7 +129,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -207,7 +207,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -285,7 +285,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -363,7 +363,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -441,7 +441,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -519,7 +519,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -597,7 +597,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -675,7 +675,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -781,7 +781,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:
@@ -807,6 +807,8 @@ services:
             MARIADB_PASSWORD: secret
             MARIADB_ROOT_PASSWORD: secret
             MARIADB_USER: spryker
+        volumes:
+            - /tmp/lab-data/db:/var/lib/mysql
         healthcheck:
             test:
                 - CMD
@@ -828,14 +830,18 @@ services:
             - "1"
             - --dir
             - /data
+        volumes:
+            - /tmp/lab-data/key_value_store:/data
     mail:
         image: axllent/mailpit@sha256:2b036c9fec967b449cc64194468b64e3a5aae774c6de91379f836a3bbd8b7aa7
     search:
         image: opensearchproject/opensearch@sha256:c1d99f41a1dcf5513b1b335e34418997a6d983bbb1451d5ec7bdda461be08b3e
         environment:
             DISABLE_SECURITY_PLUGIN: "true"
-            OPENSEARCH_JAVA_OPTS: -Xms256m -Xmx256m
+            OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
             discovery.type: single-node
+        volumes:
+            - /tmp/lab-data/os:/usr/share/opensearch/data
     session:
         image: valkey/valkey@sha256:53b981a83d6975bd99926fbaa0c4e2408004b3356a3b230c7d5eb27098d35173
         command:
@@ -845,6 +851,8 @@ services:
             - "1"
             - --dir
             - /data
+        volumes:
+            - /tmp/lab-data/session:/data
     worker:
         image: spryker-lab/app:local
         command:
@@ -895,7 +903,7 @@ services:
             SPRYKER_SESSION_FE_NAMESPACE: "2"
             SPRYKER_SESSION_FE_PORT: "6379"
             SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: app-yves-eu
+            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
             SPRYKER_ZED_HOST: app-backend-gateway-eu
             SPRYKER_ZED_PORT: "80"
         volumes:

@@ -76,7 +76,11 @@ func TestSprykerEnv_Golden(t *testing.T) {
 		"SPRYKER_GLUE_BACKEND_PORT=80",
 		"SPRYKER_GLUE_STOREFRONT_HOST=app-glue-storefront-eu",
 		"SPRYKER_GLUE_STOREFRONT_PORT=80",
-		"SPRYKER_YVES_HOST_EU=app-yves-eu",
+		// The only consumers of SPRYKER_YVES_HOST_<REGION> (sitemap +
+		// availability-notification URL mappings in config_default.php)
+		// build browser-facing URLs, so this must be the real endpoint
+		// host — NOT the compose-internal slug the inter-app hosts above use.
+		"SPRYKER_YVES_HOST_EU=yves.eu.spryker.local",
 
 		"SPRYKER_MAIL_SENDER_EMAIL=no-reply@spryker.local",
 		"SPRYKER_MAIL_SENDER_NAME=Spryker No-Reply",

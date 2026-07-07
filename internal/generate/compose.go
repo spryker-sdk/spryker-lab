@@ -1,6 +1,8 @@
 package generate
 
 import (
+	"path/filepath"
+
 	"gopkg.in/yaml.v3"
 
 	"spryker-lab/internal/deploy"
@@ -43,10 +45,32 @@ type composeFile struct {
 	Networks map[string]composeNetwork `yaml:"networks,omitempty"`
 }
 
+// DataDirStoreKeys names the four datastore sidecars whose data dirs get a
+// host-bound bind mount under <dataDir>/<key> (Task 0 / Phase 1d's snapshot
+// contract: a golden set needs a host-reachable dir to snapshot/seed, which
+// an anonymous container volume never gives it). The broker is deliberately
+// excluded — its state is re-created by broker-init every `lab up`, never
+// carried in a golden snapshot. cmd/lab's `up` handler (labDataDir()) must
+// os.MkdirAll exactly these subdirectories before compose up, since
+// MariaDB/OpenSearch initialize an empty dir fine but require the dir itself
+// to already exist.
+var DataDirStoreKeys = []string{"db", "session", "key_value_store", "os"}
+
+// dataDirVolume renders one sidecar's data-dir bind mount as a literal
+// absolute host path, e.g. "/home/x/.lab/data/lab-suite/db:/var/lib/mysql" —
+// deliberately NOT "${...}" runtime interpolation: the generated compose is
+// already machine-specific via digest pinning, and an unset var at
+// `docker compose exec` time would silently break the mount instead of
+// failing loudly at generate time.
+func dataDirVolume(dataDir, key, containerPath string) string {
+	return filepath.Join(dataDir, key) + ":" + containerPath
+}
+
 // sidecarServices builds the backing-service sidecar map from the deploy
 // file (the Phase-1a body of Compose, factored out so Compose can merge in
-// AppServices before marshaling).
-func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
+// AppServices before marshaling). dataDir is the caller-resolved absolute
+// host dir backing DataDirStoreKeys' bind mounts (see Compose).
+func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeService, error) {
 	dbImage, err := DatabaseImage(c.Services.Database.Engine, c.Services.Database.Version)
 	if err != nil {
 		return nil, err
@@ -63,6 +87,7 @@ func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
 				"MARIADB_USER":          db.Username,
 				"MARIADB_PASSWORD":      db.Password,
 			},
+			Volumes: []string{dataDirVolume(dataDir, "db", "/var/lib/mysql")},
 			Healthcheck: &composeHealth{
 				Test:     []string{"CMD", "mariadb-admin", "ping", "-h", "localhost", "-uroot", "-p" + c.Services.Database.Root.Password},
 				Interval: "10s", Timeout: "5s", Retries: 12,
@@ -71,10 +96,12 @@ func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
 		"session": {
 			Image:   SessionImage,
 			Command: []string{"valkey-server", "--save", "1", "1", "--dir", "/data"},
+			Volumes: []string{dataDirVolume(dataDir, "session", "/data")},
 		},
 		"key_value_store": {
 			Image:   KeyValueStoreImage,
 			Command: []string{"valkey-server", "--save", "1", "1", "--dir", "/data"},
+			Volumes: []string{dataDirVolume(dataDir, "key_value_store", "/data")},
 		},
 		"broker": {
 			Image: BrokerImage,
@@ -115,8 +142,13 @@ func sidecarServices(c *deploy.Config) (map[string]composeService, error) {
 			Environment: map[string]string{
 				"discovery.type":          "single-node",
 				"DISABLE_SECURITY_PLUGIN": "true",
-				"OPENSEARCH_JAVA_OPTS":    "-Xms256m -Xmx256m",
+				// Explicit, not left at the image's own default (amendment
+				// 10): the golden build/seeded boot must set the heap
+				// deliberately. 512m is the amendment's starting point,
+				// adjusted later from measurement evidence.
+				"OPENSEARCH_JAVA_OPTS": "-Xms512m -Xmx512m",
 			},
+			Volumes: []string{dataDirVolume(dataDir, "os", "/usr/share/opensearch/data")},
 		},
 		"mail": {
 			Image: MailImage,
@@ -153,9 +185,12 @@ func pinImages(services map[string]composeService) error {
 // networks block declaring both the private "default" network and the
 // external "lab-shared" network the shared front-proxy routes over
 // (amendment 2). It does NOT emit the shared front-proxy's own stack
-// (ProxyCompose, Task 6).
-func Compose(c *deploy.Config) ([]byte, error) {
-	services, err := sidecarServices(c)
+// (ProxyCompose, Task 6). dataDir is the absolute host dir under which the
+// four datastore sidecars' data dirs are bind-mounted (DataDirStoreKeys) —
+// the caller (cmd/lab's labDataDir()) resolves it once from LAB_DATA_DIR or
+// $HOME/.lab/data/<project>.
+func Compose(c *deploy.Config, dataDir string) ([]byte, error) {
+	services, err := sidecarServices(c, dataDir)
 	if err != nil {
 		return nil, err
 	}

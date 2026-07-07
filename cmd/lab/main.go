@@ -86,7 +86,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		if err := generate.Generate(cfg, *out); err != nil {
+		dataDir, err := labDataDir()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := generate.Generate(cfg, *out, dataDir); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
@@ -111,9 +116,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		if err := generate.Generate(cfg, *out); err != nil {
+		dataDir, err := labDataDir()
+		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
+		}
+		if err := generate.Generate(cfg, *out, dataDir); err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		// MariaDB/OpenSearch initialize an empty dir fine, but the dir
+		// itself must already exist or compose up errors on the bind mount
+		// (Task 0 / Phase 1d snapshot contract — see DataDirStoreKeys).
+		for _, key := range generate.DataDirStoreKeys {
+			if err := os.MkdirAll(filepath.Join(dataDir, key), 0o755); err != nil {
+				fmt.Fprintf(stderr, "error: create data dir %s: %v\n", key, err)
+				return 1
+			}
 		}
 		wd, err := os.Getwd()
 		if err != nil {
@@ -299,6 +318,26 @@ func extractDeployFlag(args []string) (deployPath string, rest []string, err err
 		}
 	}
 	return deployPath, rest, nil
+}
+
+// labDataDir resolves the absolute host dir under which the datastore
+// sidecars' data dirs are bind-mounted (Compose's dataDir param,
+// DataDirStoreKeys): an explicit LAB_DATA_DIR override, else
+// $HOME/.lab/data/<project>, keyed by the same stack.ProjectName(wd) the
+// up/down/exec commands already derive from the worktree cwd — so each
+// worktree's compose project gets its own data dir without colliding with
+// another worktree's. Phase 1d's snapshot-seeding task (Task 8) reuses this
+// helper verbatim to resolve the same path when seeding/verifying a golden
+// snapshot into it.
+func labDataDir() (string, error) {
+	if v := os.Getenv("LAB_DATA_DIR"); v != "" {
+		return v, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(os.Getenv("HOME"), ".lab", "data", stack.ProjectName(wd)), nil
 }
 
 // defaultDeployPath is the deploy.dev.yml consulted for the default store

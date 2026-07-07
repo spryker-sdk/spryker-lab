@@ -20,6 +20,14 @@ import (
 // daemon (forbidden in `go test`) and fail on any host/CI runner missing the
 // exact images. A custom TestMain bypasses the testing package's automatic
 // flag parsing, so it must call flag.Parse itself.
+//
+// It also pins LAB_DATA_DIR to a scratch dir for the whole binary: labDataDir
+// falls back to $HOME/.lab/data/<project> when unset, and `lab up` then
+// os.MkdirAlls the four datastore subdirectories under it (Task 0) — without
+// this override, every `run([]string{"up", ...})` in this package's tests
+// would create real directories under the developer's actual $HOME.
+// Individual tests that care about labDataDir's own resolution (env override
+// vs default) use t.Setenv to shadow this for just that test.
 func TestMain(m *testing.M) {
 	flag.Parse()
 	generate.ResolveImageDigest = func(ref string) (string, error) {
@@ -27,7 +35,17 @@ func TestMain(m *testing.M) {
 		name, _, _ := strings.Cut(ref, ":")
 		return fmt.Sprintf("%s@sha256:%x", name, sum), nil
 	}
-	os.Exit(m.Run())
+	scratchDataDir, err := os.MkdirTemp("", "lab-data-test")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("LAB_DATA_DIR", scratchDataDir)
+	// os.Exit below skips deferred calls, so the cleanup must run inline
+	// after m.Run() returns rather than via defer.
+	code := m.Run()
+	os.RemoveAll(scratchDataDir)
+	os.Exit(code)
 }
 
 func TestRun_NoArgs_PrintsUsageAndFails(t *testing.T) {
@@ -385,6 +403,72 @@ func TestRun_Trust_ExportFails_Propagates(t *testing.T) {
 	}
 	if len(runCalls) != 0 {
 		t.Errorf("expected no install command attempted after a failed export, got %v", runCalls)
+	}
+}
+
+// TestLabDataDir_EnvOverride proves an explicit LAB_DATA_DIR always wins,
+// used verbatim without consulting the cwd/project derivation at all.
+func TestLabDataDir_EnvOverride(t *testing.T) {
+	t.Setenv("LAB_DATA_DIR", "/custom/lab-data")
+	got, err := labDataDir()
+	if err != nil {
+		t.Fatalf("labDataDir: %v", err)
+	}
+	if got != "/custom/lab-data" {
+		t.Errorf("labDataDir() = %q, want /custom/lab-data", got)
+	}
+}
+
+// TestLabDataDir_DefaultUnderHomeProject proves the fallback when
+// LAB_DATA_DIR is unset: $HOME/.lab/data/<project>, where <project> is the
+// exact stack.ProjectName(wd) the up/down/exec commands already derive from
+// the worktree cwd — never a re-implementation that could drift from it.
+func TestLabDataDir_DefaultUnderHomeProject(t *testing.T) {
+	t.Setenv("LAB_DATA_DIR", "")
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tmpHome + "/.lab/data/" + stack.ProjectName(wd)
+	got, err := labDataDir()
+	if err != nil {
+		t.Fatalf("labDataDir: %v", err)
+	}
+	if got != want {
+		t.Errorf("labDataDir() = %q, want %q", got, want)
+	}
+}
+
+// TestRun_Up_CreatesDataDirs proves the other half of the Task 0 contract
+// this package owns: `lab up` must os.MkdirAll the four datastore
+// subdirectories under the resolved data dir before compose up, since
+// MariaDB/OpenSearch initialize an empty dir fine but require the dir itself
+// to already exist — otherwise the bind mounts Compose now emits would make
+// `docker compose up` error on a from-scratch worktree.
+func TestRun_Up_CreatesDataDirs(t *testing.T) {
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	runCmd = fakeRunCmd(new([][]string), "")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	dataDir := tmp + "/data"
+	t.Setenv("LAB_DATA_DIR", dataDir)
+	code := run([]string{"up", "--deploy", "../../internal/deploy/testdata/deploy.dev.yml", "--out", tmp + "/out", "--no-broker-init", "--no-assets"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	for _, key := range generate.DataDirStoreKeys {
+		info, err := os.Stat(dataDir + "/" + key)
+		if err != nil {
+			t.Errorf("expected data dir %q to exist: %v", key, err)
+			continue
+		}
+		if !info.IsDir() {
+			t.Errorf("data dir %q is not a directory", key)
+		}
 	}
 }
 

@@ -180,7 +180,13 @@ func SprykerEnv(c *deploy.Config) string {
 		{"SPRYKER_GLUE_BACKEND_PORT", "80"},
 		{"SPRYKER_GLUE_STOREFRONT_HOST", serviceSlug(hostByApplication(eps, "glue-storefront"))},
 		{"SPRYKER_GLUE_STOREFRONT_PORT", "80"},
-		{"SPRYKER_YVES_HOST_" + region, serviceSlug(hostByApplication(eps, "yves"))},
+		// UNLIKE the inter-app hosts above, SPRYKER_YVES_HOST_<REGION>'s only
+		// suite consumers (sitemap + availability-notification URL mappings
+		// in config_default.php) build browser-facing URLs, never
+		// inter-app/compose-network traffic — so this must be the real
+		// endpoint hostname (resolves at the front proxy), not the
+		// compose-internal slug.
+		{"SPRYKER_YVES_HOST_" + region, hostByApplication(eps, "yves")},
 
 		{"SPRYKER_MAIL_SENDER_EMAIL", mail.Email},
 		{"SPRYKER_MAIL_SENDER_NAME", mail.Name},
