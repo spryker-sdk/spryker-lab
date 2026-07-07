@@ -528,14 +528,21 @@ func TestRun_SnapshotNoSub_Fails(t *testing.T) {
 	}
 }
 
-func TestRun_SnapshotBuild_ReportsStub(t *testing.T) {
+// TestRun_SnapshotBuild_BadFlag_Fails only exercises flag parsing: the real
+// body of `snapshot build` shells out to scripts/snapshot/build-golden.sh
+// (and, past that, `docker image inspect`), which this package's tests must
+// never reach (no real docker/pipeline in `go test` — see the exec-family
+// tests' runCmd/runExecPlan seams for why). There is no fake-pipeline seam
+// for the script itself (deliberately, per the Task 6 plan — a new seam
+// solely to fake the whole pipeline was rejected); the pipeline is
+// integration-tested by the later controller task. So this only asserts the
+// one behavior reachable before the script runs: an unparseable flag exits 2
+// without ever constructing the exec.Command.
+func TestRun_SnapshotBuild_BadFlag_Fails(t *testing.T) {
 	var out, errBuf bytes.Buffer
-	code := run([]string{"snapshot", "build", "--version", "v1", "--suite", "/x"}, &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "v1") {
-		t.Fatalf("expected version echoed, got %q", out.String())
+	code := run([]string{"snapshot", "build", "--nope"}, &out, &errBuf)
+	if code != 2 {
+		t.Fatalf("expected exit 2 for unparseable flag, got %d (stdout=%q stderr=%q)", code, out.String(), errBuf.String())
 	}
 }
 

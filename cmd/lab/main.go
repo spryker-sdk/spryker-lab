@@ -285,12 +285,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fs.SetOutput(stderr)
 			version := fs.String("version", "", "golden-set version tag (default: <date>-<engine>)")
 			suite := fs.String("suite", defaultSuiteDir(), "path to the Spryker suite checkout (read-only)")
+			out := fs.String("out", ".lab", "output directory")
 			if err := fs.Parse(args[2:]); err != nil {
 				return 2
 			}
-			// Real pipeline wired in Task 5/6.
-			fmt.Fprintf(stdout, "would build golden set (version=%q suite=%q)\n", *version, *suite)
-			return 0
+			return runSnapshotBuild(*version, *suite, *out, stdout, stderr)
 		case "list":
 			l := snapshot.NewLayout(defaultGoldenRoot())
 			fmt.Fprintf(stdout, "golden-set root: %s\n", l.Root)
@@ -402,6 +401,96 @@ func defaultGoldenRoot() string {
 		return v
 	}
 	return filepath.Join(os.Getenv("HOME"), ".lab", "golden")
+}
+
+// runSnapshotBuild runs the LONG build-golden.sh pipeline script (streaming
+// its stdout/stderr live), then resolves datastore image digests, parses the
+// metrics.env sidecar the script writes, and writes manifest.json. This
+// blocks for the full install+publish+snapshot — run lab from the controller
+// foreground, never a short-watchdog sub-agent.
+//
+// engine currently only comes from LAB_DB_ENGINE_KEY (default "mariadb");
+// version defaults to snapshot.DefaultVersion(engine) when the caller passes
+// none. suiteSHA is best-effort ("unknown" if suite isn't a git checkout —
+// see gitSHA), never fatal: a golden set built from a dirty/non-git suite
+// checkout is still useful, just less traceable.
+func runSnapshotBuild(version, suite, out string, stdout, stderr io.Writer) int {
+	engine := os.Getenv("LAB_DB_ENGINE_KEY") // e.g. "mariadb"; default below
+	if engine == "" {
+		engine = "mariadb"
+	}
+	v := version
+	if v == "" {
+		v = snapshot.DefaultVersion(engine)
+	}
+	suiteSHA := gitSHA(suite)
+
+	// Env passthrough: VERSION/SUITE_DIR/LAB_GOLDEN_ROOT/OUT/LAB on top of
+	// os.Environ() so the operator's LAB_DATA_DIR/LAB_PROXY_*_PORT/SCRATCH/
+	// INSTALL_SECTIONS/STORE/LAB_PROJECT pass straight through untouched.
+	env := append(os.Environ(),
+		"VERSION="+v,
+		"SUITE_DIR="+suite,
+		"LAB_GOLDEN_ROOT="+defaultGoldenRoot(),
+		"OUT="+out,
+	)
+	// LAB=<os.Executable()> so the script drives the SAME binary that
+	// launched it, not its own (possibly stale) repo-root fallback. If
+	// os.Executable() errors, leave LAB unset (script default).
+	if labBin, err := os.Executable(); err == nil {
+		env = append(env, "LAB="+labBin)
+	}
+
+	// Run the LONG pipeline script; stream its output live. Path is relative
+	// to the CWD: `lab snapshot build` runs from the spryker-lab repo root,
+	// same place `lab up` for the build stack runs.
+	cmd := osexec.Command("scripts/snapshot/build-golden.sh")
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(stderr, "error: golden build failed: %v\n", err)
+		return 1
+	}
+
+	l := snapshot.NewLayout(defaultGoldenRoot())
+	images, err := snapshot.ResolveStoreDigests(filepath.Join(out, "compose.yml"), dockerInspect)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	metricsBytes, err := os.ReadFile(filepath.Join(l.SetDir(v), "metrics.env"))
+	if err != nil {
+		fmt.Fprintf(stderr, "error: read metrics: %v\n", err)
+		return 1
+	}
+	metrics, err := snapshot.ParseMetricsEnv(metricsBytes)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	if err := snapshot.WriteManifest(l, v, engine, suiteSHA, images, metrics); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "golden set %s built: %d bytes, index docs=%d green=%v\n",
+		v, metrics.TotalSizeBytes, metrics.SearchDocCount, metrics.SearchGreen)
+	return 0
+}
+
+// gitSHA returns the short git SHA of dir's checkout, or "unknown" if dir
+// isn't a git checkout (or git isn't available) — best-effort provenance,
+// never a hard failure for `snapshot build`.
+func gitSHA(dir string) string {
+	out, err := osexec.Command("git", "-C", dir, "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		return "unknown"
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// dockerInspect wraps `docker image inspect` for snapshot.ResolveStoreDigests.
+func dockerInspect(image string) ([]byte, error) {
+	return osexec.Command("docker", "image", "inspect", image).Output()
 }
 
 // runExecLike parses one of the exec-family subcommands, resolves store/env
