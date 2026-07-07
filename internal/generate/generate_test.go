@@ -54,11 +54,22 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"compose.yml", "Caddyfile", "env/app.env", "env/spryker.env", "proxy.compose.yml",
-		"caddy/app-yves-eu.Caddyfile", "caddy/app-backend-api-eu.Caddyfile", "crontab",
+		"caddy/app-yves-eu.Caddyfile", "caddy/app-backend-api-eu.Caddyfile", "crontab", "mariadb.cnf",
 	} {
 		if _, err := os.Stat(filepath.Join(out, rel)); err != nil {
 			t.Errorf("missing %s: %v", rel, err)
 		}
+	}
+
+	// mariadb.cnf must carry the schema-compat settings the database
+	// service's compose volume mount (compose.go) depends on being present
+	// on disk at generate time.
+	mariadbCnf, err := os.ReadFile(filepath.Join(out, "mariadb.cnf"))
+	if err != nil {
+		t.Fatalf("read mariadb.cnf: %v", err)
+	}
+	if !strings.Contains(string(mariadbCnf), "character-set-server=utf8") {
+		t.Errorf("mariadb.cnf missing schema-compat charset setting:\n%s", mariadbCnf)
 	}
 	// The crontab must contain the default scheduler allowlist, so the
 	// worker's supercronic actually has jobs to fire.

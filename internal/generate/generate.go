@@ -13,10 +13,13 @@ import (
 // reconciled SPRYKER_* env (with generate-if-absent app secrets, amendment
 // 3), the shared front-proxy Caddyfile, one per-endpoint app Caddyfile, the
 // shared front-proxy's own compose file (proxy.compose.yml, Task 6 —
-// consumed by internal/stack's FrontProxyUpArgs/FrontProxyDownArgs), and the
+// consumed by internal/stack's FrontProxyUpArgs/FrontProxyDownArgs), the
 // supercronic crontab (Task 3) the worker service mounts read-only at
-// /etc/lab/crontab. dataDir is threaded straight through to Compose — see
-// its doc comment.
+// /etc/lab/crontab, and the extra MariaDB config (MariaDBCnf) the database
+// sidecar mounts read-only at /etc/mysql/mariadb.conf.d/zz-lab.cnf, which
+// reproduces DockerSDK's schema-compatible charset/collation/sql-mode so
+// Spryker's schema installs unmodified. dataDir is threaded straight through
+// to Compose — see its doc comment.
 func Generate(c *deploy.Config, outDir, dataDir string) error {
 	compose, err := Compose(c, dataDir)
 	if err != nil {
@@ -57,6 +60,7 @@ func Generate(c *deploy.Config, outDir, dataDir string) error {
 		{filepath.Join(outDir, "Caddyfile"), []byte(Caddyfile(c)), 0o644},
 		{filepath.Join(outDir, "proxy.compose.yml"), []byte(proxyCompose), 0o644},
 		{filepath.Join(outDir, "crontab"), []byte(Crontab(c, DefaultCronJobs)), 0o644},
+		{filepath.Join(outDir, "mariadb.cnf"), []byte(MariaDBCnf()), 0o644},
 	}
 	for _, ep := range c.Endpoints() {
 		writes = append(writes, struct {

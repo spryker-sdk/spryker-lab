@@ -1,0 +1,10 @@
+[mysqld]
+character-set-server=utf8
+collation-server=utf8_general_ci
+sql-mode=STRICT_ALL_TABLES
+max_allowed_packet=64M
+innodb_flush_log_at_trx_commit=2
+innodb_log_file_size=256M
+
+[mysqldump]
+max_allowed_packet=64M

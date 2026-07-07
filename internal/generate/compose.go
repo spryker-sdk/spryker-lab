@@ -87,7 +87,17 @@ func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeServic
 				"MARIADB_USER":          db.Username,
 				"MARIADB_PASSWORD":      db.Password,
 			},
-			Volumes: []string{dataDirVolume(dataDir, "db", "/var/lib/mysql")},
+			Volumes: []string{
+				dataDirVolume(dataDir, "db", "/var/lib/mysql"),
+				// MariaDBCnf (mariadb.go) reproduces DockerSDK's
+				// schema-compatible charset/collation/sql-mode — the stock
+				// image's utf8mb4 default breaks long-VARCHAR foreign keys
+				// (e.g. spy_oauth_access_token -> spy_oauth_client) with
+				// InnoDB errno 150. Mounted the same relative-to-outDir way
+				// the per-app Caddyfiles and the crontab are (Generate()
+				// writes it alongside compose.yml).
+				"./mariadb.cnf:/etc/mysql/mariadb.conf.d/zz-lab.cnf:ro",
+			},
 			Healthcheck: &composeHealth{
 				Test:     []string{"CMD", "mariadb-admin", "ping", "-h", "localhost", "-uroot", "-p" + c.Services.Database.Root.Password},
 				Interval: "10s", Timeout: "5s", Retries: 12,

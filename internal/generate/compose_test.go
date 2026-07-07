@@ -121,6 +121,40 @@ func TestCompose_DataDirBindMounts(t *testing.T) {
 	}
 }
 
+// TestCompose_DatabaseMariaDBCnfMount proves the database sidecar mounts the
+// generated mariadb.cnf (schema-compat + bulk-import settings, mariadb.go)
+// read-only at the mariadb.conf.d path the image auto-includes, using the
+// same out-dir-relative form the per-app Caddyfiles and the crontab use
+// (Generate() writes mariadb.cnf alongside compose.yml).
+func TestCompose_DatabaseMariaDBCnfMount(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Compose(c, "/tmp/lab-data")
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Volumes []string `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("emitted compose not valid YAML: %v", err)
+	}
+	want := "./mariadb.cnf:/etc/mysql/mariadb.conf.d/zz-lab.cnf:ro"
+	found := false
+	for _, v := range parsed.Services["database"].Volumes {
+		if v == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("database volumes = %v, want to include %q", parsed.Services["database"].Volumes, want)
+	}
+}
+
 // TestCompose_OpenSearchHeapExplicit512m proves amendment 10: the golden
 // build/seeded boot must set the OpenSearch JVM heap deliberately (512m,
 // the starting point pending measurement evidence) rather than leaving the

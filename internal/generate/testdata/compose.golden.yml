@@ -809,6 +809,7 @@ services:
             MARIADB_USER: spryker
         volumes:
             - /tmp/lab-data/db:/var/lib/mysql
+            - ./mariadb.cnf:/etc/mysql/mariadb.conf.d/zz-lab.cnf:ro
         healthcheck:
             test:
                 - CMD
