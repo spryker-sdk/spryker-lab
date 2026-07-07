@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -51,9 +52,16 @@ func UpArgs(project, outDir string) []string {
 }
 
 // DownArgs tears the worktree's stack down. It intentionally does not touch
-// the shared front-proxy, which outlives any single worktree.
-func DownArgs(project, outDir string) []string {
-	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "down"}
+// the shared front-proxy, which outlives any single worktree. timeoutSeconds
+// threads straight to compose's own `-t <n>` shutdown-grace-period flag (like
+// `docker stop -t`): the caller (cmd/lab's `down --timeout`, default 10,
+// matching docker's own default) decides the value — a plain worktree stack
+// is fine with the default, but Phase 1d's golden-snapshot quiesce needs a
+// generous timeout so a multi-GB OpenSearch index can flush its translog
+// before SIGKILL, which is what makes the physical data files consistent
+// enough to snapshot.
+func DownArgs(project, outDir string, timeoutSeconds int) []string {
+	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "down", "-t", strconv.Itoa(timeoutSeconds)}
 }
 
 // frontProxyComposeFile locates the generated proxy.compose.yml next to the

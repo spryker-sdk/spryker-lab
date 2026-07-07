@@ -197,6 +197,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stderr)
 		out := fs.String("out", ".lab", "output directory")
 		proxy := fs.Bool("proxy", false, "also stop the shared front-proxy")
+		// Default 10 matches docker compose's own default shutdown grace
+		// period. Golden-snapshot builds (Phase 1d) override this generously
+		// (e.g. 120) so a multi-GB OpenSearch index can flush its translog
+		// before SIGKILL — the toy spike used 60s, real data needs more.
+		timeout := fs.Int("timeout", 10, "seconds to wait before force-killing containers (docker compose down -t)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
@@ -205,7 +210,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		if err := runCmd("docker", stack.DownArgs(stack.ProjectName(wd), *out)...); err != nil {
+		if err := runCmd("docker", stack.DownArgs(stack.ProjectName(wd), *out, *timeout)...); err != nil {
 			fmt.Fprintf(stderr, "error: stack down: %v\n", err)
 			return 1
 		}

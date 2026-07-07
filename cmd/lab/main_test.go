@@ -280,6 +280,51 @@ func TestRun_DownProxy_AlsoStopsFrontProxy(t *testing.T) {
 	}
 }
 
+// TestRun_Down_DefaultTimeout proves a plain `lab down` (no --timeout)
+// threads docker compose's own default 10s shutdown grace period through to
+// `-t 10`, matching docker's own default so behaviour is unchanged for
+// ordinary worktree teardown.
+func TestRun_Down_DefaultTimeout(t *testing.T) {
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"down", "--out", tmp}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	got := strings.Join(calls[0], " ")
+	if !strings.Contains(got, "down -t 10") {
+		t.Errorf("call[0] = %q, want default \"down -t 10\"", got)
+	}
+}
+
+// TestRun_DownTimeout_Threads proves an explicit --timeout overrides the
+// default and threads through to `docker compose down -t <n>` — the flag
+// Phase 1d's golden-snapshot build script (build-golden.sh) relies on to
+// quiesce a multi-GB OpenSearch index before snapshotting the physical data
+// dirs.
+func TestRun_DownTimeout_Threads(t *testing.T) {
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "")
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"down", "--out", tmp, "--timeout", "120"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	got := strings.Join(calls[0], " ")
+	if !strings.Contains(got, "down -t 120") {
+		t.Errorf("call[0] = %q, want \"down -t 120\"", got)
+	}
+}
+
 func TestRun_Down_StackDownError_Propagates(t *testing.T) {
 	prevRunCmd := runCmd
 	t.Cleanup(func() { runCmd = prevRunCmd })

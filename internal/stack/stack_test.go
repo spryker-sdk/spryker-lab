@@ -25,9 +25,25 @@ func TestUpDownArgs(t *testing.T) {
 		!strings.Contains(up, "up -d") || !strings.Contains(up, "--wait") {
 		t.Errorf("UpArgs = %q", up)
 	}
-	down := strings.Join(DownArgs("lab-suite", "/tmp/o"), " ")
+	down := strings.Join(DownArgs("lab-suite", "/tmp/o", 10), " ")
 	if !strings.Contains(down, "-p lab-suite") || !strings.Contains(down, "down") {
 		t.Errorf("DownArgs = %q", down)
+	}
+}
+
+// TestDownArgs_Timeout proves the timeoutSeconds parameter threads through to
+// docker compose's own `-t <n>` shutdown-grace-period flag (Phase 1d's
+// golden-snapshot quiesce needs a generous timeout so a multi-GB OpenSearch
+// index can flush its translog before SIGKILL — the docker default of 10s is
+// too short for real data).
+func TestDownArgs_Timeout(t *testing.T) {
+	down := strings.Join(DownArgs("lab-suite", "/tmp/o", 120), " ")
+	if !strings.Contains(down, "down -t 120") {
+		t.Errorf("DownArgs with timeout=120 = %q, want a trailing \"down -t 120\"", down)
+	}
+	shortDown := strings.Join(DownArgs("lab-suite", "/tmp/o", 10), " ")
+	if !strings.Contains(shortDown, "down -t 10") {
+		t.Errorf("DownArgs with timeout=10 = %q, want \"down -t 10\"", shortDown)
 	}
 }
 
