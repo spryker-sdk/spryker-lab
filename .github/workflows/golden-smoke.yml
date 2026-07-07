@@ -112,13 +112,13 @@ jobs:
       - name: Boot the datastores-only stack
         run: docker compose -f ci-compose.yml up -d --wait
 
-      - name: Assert OpenSearch reached green and the page index is complete
+      - name: Assert OpenSearch ready (yellow ok — single node, replica shards) + page index complete
         run: |
           for _ in $(seq 1 180); do
-            curl -fsS http://localhost:9200/_cluster/health | grep -q '"status":"green"' && break
+            curl -fsS http://localhost:9200/_cluster/health | grep -qE '"status":"(green|yellow)"' && break
             sleep 1
           done
-          curl -fsS http://localhost:9200/_cluster/health | grep -q '"status":"green"'
+          curl -fsS http://localhost:9200/_cluster/health | grep -qE '"status":"(green|yellow)"'
           # amendment 5: the page index specifically — a global _count can green
           # on a leftover index even when the page index itself is empty.
           DOCS=$(curl -fsS "http://localhost:9200/*page*/_count" | jq -r .count)
