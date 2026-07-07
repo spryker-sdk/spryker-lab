@@ -472,6 +472,28 @@ func TestRun_Up_CreatesDataDirs(t *testing.T) {
 	}
 }
 
+func TestRun_SnapshotNoSub_Fails(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := run([]string{"snapshot"}, &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("expected non-zero for bare snapshot")
+	}
+	if !strings.Contains(errBuf.String(), "build|list") {
+		t.Fatalf("expected usage, got %q", errBuf.String())
+	}
+}
+
+func TestRun_SnapshotBuild_ReportsStub(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := run([]string{"snapshot", "build", "--version", "v1", "--suite", "/x"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "v1") {
+		t.Fatalf("expected version echoed, got %q", out.String())
+	}
+}
+
 func TestRun_UnknownCommand_Fails(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"frobnicate"}, &out, &errBuf); code == 0 {

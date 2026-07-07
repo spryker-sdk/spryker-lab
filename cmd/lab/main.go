@@ -12,6 +12,7 @@ import (
 	"spryker-lab/internal/deploy"
 	"spryker-lab/internal/exec"
 	"spryker-lab/internal/generate"
+	"spryker-lab/internal/snapshot"
 	"spryker-lab/internal/stack"
 )
 
@@ -65,7 +66,7 @@ var runExecPlan execPlanRunner = func(stdin io.Reader, stdout, stderr io.Writer,
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets> --deploy <deploy.dev.yml> [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets|snapshot> --deploy <deploy.dev.yml> [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -268,8 +269,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runJobs(args[1:], os.Stdin, stdout, stderr)
 	case "assets":
 		return runAssetsCmd(args[1:], stdout, stderr)
+	case "snapshot":
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: lab snapshot <build|list> [flags]")
+			return 2
+		}
+		switch args[1] {
+		case "build":
+			fs := flag.NewFlagSet("snapshot build", flag.ContinueOnError)
+			fs.SetOutput(stderr)
+			version := fs.String("version", "", "golden-set version tag (default: <date>-<engine>)")
+			suite := fs.String("suite", defaultSuiteDir(), "path to the Spryker suite checkout (read-only)")
+			if err := fs.Parse(args[2:]); err != nil {
+				return 2
+			}
+			// Real pipeline wired in Task 5/6.
+			fmt.Fprintf(stdout, "would build golden set (version=%q suite=%q)\n", *version, *suite)
+			return 0
+		case "list":
+			l := snapshot.NewLayout(defaultGoldenRoot())
+			fmt.Fprintf(stdout, "golden-set root: %s\n", l.Root)
+			return 0
+		default:
+			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list\n", args[1])
+			return 2
+		}
 	default:
-		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli', 'testing', 'jobs' or 'assets'\n", args[0])
+		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli', 'testing', 'jobs', 'assets' or 'snapshot'\n", args[0])
 		return 2
 	}
 }
@@ -350,6 +376,27 @@ func defaultDeployPath() string {
 		suiteDir = filepath.Join(os.Getenv("HOME"), "www", "suite")
 	}
 	return filepath.Join(suiteDir, "deploy.dev.yml")
+}
+
+// defaultSuiteDir is the Spryker suite checkout `snapshot build` reads from
+// when the caller passes no --suite: $SUITE_DIR, falling back to
+// ~/www/suite — the same suite checkout defaultDeployPath assumes for every
+// other Lab command.
+func defaultSuiteDir() string {
+	if v := os.Getenv("SUITE_DIR"); v != "" {
+		return v
+	}
+	return filepath.Join(os.Getenv("HOME"), "www", "suite")
+}
+
+// defaultGoldenRoot is the golden-set store root `snapshot build`/`list`
+// resolve when the caller passes no override: an explicit LAB_GOLDEN_ROOT,
+// falling back to ~/.lab/golden.
+func defaultGoldenRoot() string {
+	if v := os.Getenv("LAB_GOLDEN_ROOT"); v != "" {
+		return v
+	}
+	return filepath.Join(os.Getenv("HOME"), ".lab", "golden")
 }
 
 // runExecLike parses one of the exec-family subcommands, resolves store/env
