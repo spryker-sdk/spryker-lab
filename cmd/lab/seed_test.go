@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -100,6 +101,12 @@ func TestRun_Up_MigrateWithoutSeed_Fails(t *testing.T) {
 // resolved golden set's dir and the stack's data dir BEFORE any docker
 // invocation, and (since propel:migration:check reports clean) `up`
 // completes successfully with the normal stack bring-up untouched.
+//
+// The runCmd and runSeedRestore stubs both append tagged entries to ONE
+// shared ordering log — independent per-seam recorders could only prove call
+// COUNTS, so a regression that moved the seed hook after the stack bring-up
+// would still pass. The single log makes "seed-restore strictly precedes the
+// first docker command" directly assertable.
 func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
 	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
 	t.Cleanup(func() {
@@ -111,12 +118,23 @@ func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
 	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
 	t.Setenv("LAB_GOLDEN_ROOT", goldenRoot)
 
-	var cmdCalls [][]string
-	runCmd = fakeRunCmd(&cmdCalls, "")
+	var order []string
+	var seedCalls [][2]string
+	runCmd = func(name string, args ...string) error {
+		tag := name
+		if len(args) > 0 {
+			tag += " " + args[0]
+		}
+		order = append(order, tag)
+		return nil
+	}
+	runSeedRestore = func(goldenDir, dataDir string, stdout, stderr io.Writer) error {
+		order = append(order, "seed-restore")
+		seedCalls = append(seedCalls, [2]string{goldenDir, dataDir})
+		return nil
+	}
 	var planCalls [][]string
 	runExecPlan = execPlanRunnerByArgv(&planCalls, func(argv []string) int { return 0 })
-	var seedCalls [][2]string
-	runSeedRestore = stubSeedRestore(&seedCalls)
 
 	dataDir := t.TempDir()
 	t.Setenv("LAB_DATA_DIR", dataDir)
@@ -139,10 +157,18 @@ func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
 		t.Errorf("seed-restore dataDir = %q, want %q", seedCalls[0][1], dataDir)
 	}
 
-	// The seed hook must run BEFORE the network/front-proxy/stack docker
-	// calls, and the stack must still come up normally afterwards.
-	if len(cmdCalls) != 3 {
-		t.Fatalf("expected 3 docker invocations (network, front-proxy, stack), got %d: %v", len(cmdCalls), cmdCalls)
+	// One shared log: the seed restore must be the FIRST entry, strictly
+	// before every docker invocation (network create, then the front-proxy
+	// and worktree-stack compose ups) — restoring into live data dirs after
+	// boot would corrupt the running sidecars.
+	want := []string{"seed-restore", "docker network", "docker compose", "docker compose"}
+	if len(order) != len(want) {
+		t.Fatalf("ordering log = %v, want %d entries %v", order, len(want), want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("ordering log = %v, want %v (first mismatch at index %d)", order, want, i)
+		}
 	}
 
 	// propel:migration:check runs (and reports clean), so exactly 1 exec plan.
@@ -151,6 +177,49 @@ func TestRun_UpSeed_VerifiesAndRestoresBeforeStackUp(t *testing.T) {
 	}
 	if got := strings.Join(planCalls[0], " "); !strings.Contains(got, "propel:migration:check") {
 		t.Errorf("plan = %q, want propel:migration:check", got)
+	}
+}
+
+// TestRun_UpSeed_RestoreFails_StopsBeforeStackUp proves a mid-restore failure
+// is a hard `up` failure that never brings the stack up: when runSeedRestore
+// errors (the real script does so on a missing golden store dir or a
+// full-copy verdict it refuses), `up --seed` must exit non-zero with ZERO
+// docker invocations and no migration check — a half-restored data dir under
+// a booted stack would be silent corruption.
+func TestRun_UpSeed_RestoreFails_StopsBeforeStackUp(t *testing.T) {
+	prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect := runCmd, runExecPlan, runSeedRestore, dockerInspect
+	t.Cleanup(func() {
+		runCmd, runExecPlan, runSeedRestore, dockerInspect = prevRunCmd, prevExecPlan, prevSeedRestore, prevInspect
+	})
+	dockerInspect = identityDockerInspect
+
+	goldenRoot := t.TempDir()
+	writeGoldenSet(t, goldenRoot, "2026-07-01-mariadb", "mariadb")
+	t.Setenv("LAB_GOLDEN_ROOT", goldenRoot)
+
+	var cmdCalls [][]string
+	runCmd = fakeRunCmd(&cmdCalls, "")
+	var planCalls [][]string
+	runExecPlan = execPlanRunnerByArgv(&planCalls, func(argv []string) int { return 0 })
+	runSeedRestore = func(goldenDir, dataDir string, stdout, stderr io.Writer) error {
+		return fmt.Errorf("simulated restore failure (full copy refused)")
+	}
+	t.Setenv("LAB_DATA_DIR", t.TempDir())
+
+	var out, errBuf bytes.Buffer
+	tmp := t.TempDir()
+	code := run([]string{"up", "--deploy", fixtureDeploy, "--out", tmp, "--seed", "--golden", "2026-07-01-mariadb", "--no-broker-init", "--no-assets"}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("expected exit 1 when the seed restore fails, got %d (stderr=%q)", code, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "seed restore") {
+		t.Errorf("expected a seed-restore error, got %q", errBuf.String())
+	}
+	if len(cmdCalls) != 0 {
+		t.Errorf("expected ZERO docker invocations after a failed restore, got %d: %v", len(cmdCalls), cmdCalls)
+	}
+	if len(planCalls) != 0 {
+		t.Errorf("expected no exec plans (no migration check on a failed up), got %v", planCalls)
 	}
 }
 
