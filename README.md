@@ -16,20 +16,24 @@ DockerSDK keeps production.
 cd spryker-lab
 go build -o lab ./cmd/lab
 
-# One-time: build the app image (~20 min cold; cached afterwards)
-docker build -t spryker-lab/app:local -f images/app/Dockerfile.alpine images/app
-
 # Point lab at your suite checkout (also mounted into the containers)
 export SUITE_DIR="$HOME/www/suite"
 
-# Bring the stack up: generates .lab/ (compose, env, Caddyfiles), starts the
-# front-proxy + 9 app entry-points + sidecars, provisions the broker, and
-# triggers the frontend assets build on first boot.
+# Bring the stack up: generates .lab/ (compose, env, Caddyfile), pulls the
+# published app image if none is present (no local 20-min build), starts the
+# front-proxy + ONE app container serving every entry-point + sidecars,
+# provisions the broker, and triggers the frontend assets build on first boot.
 ./lab up --deploy "$SUITE_DIR/deploy.dev.yml"
 
 # Trust the local CA (prints instructions; --install actually installs it)
 ./lab trust --install
 ```
+
+The app image resolves in this order: `LAB_APP_IMAGE` env override →
+locally-built `spryker-lab/app:local` → auto-pull of the CI-published
+multi-arch `ghcr.io/spryker-sdk/spryker-lab/app:latest` (retagged locally).
+Building locally stays possible for image hacking/offline:
+`docker build -t spryker-lab/app:local -f images/app/Dockerfile.alpine images/app`.
 
 Endpoints land on `https://*.spryker.local` (e.g. `yves.eu.spryker.local`).
 If ports 80/443 are taken (e.g. by DockerSDK), set
@@ -44,6 +48,16 @@ environment boots seeded in ~20 seconds:
 ```bash
 ./lab snapshot build --suite "$SUITE_DIR"   # real install+publish, ~10-15 min
 ./lab up --seed --deploy "$SUITE_DIR/deploy.dev.yml"   # seeded boot, ~20 s
+```
+
+**Team sharing — only one person ever pays the build:** export the set and
+share the archive (network drive, release asset, …); everyone else imports it
+in about a minute and boots seeded immediately:
+
+```bash
+./lab snapshot export                        # -> <version>.golden.tar.gz
+./lab snapshot import 2026-07-10-mariadb.golden.tar.gz
+./lab up --seed --deploy "$SUITE_DIR/deploy.dev.yml"
 ```
 
 `--seed` picks the newest golden set for your DB engine (or `--golden <version>`),
@@ -72,8 +86,10 @@ Run `lab` from this repo's root (it resolves `scripts/` relative to the cwd;
 
 ## What runs
 
-Per worktree: one FrankenPHP container per entry-point (Yves, Zed/backoffice,
-4× Glue, backend-gateway, …), a `cli` container, a `worker`
+Per worktree — **9 containers total**: ONE FrankenPHP `app` container serving
+every entry-point (Yves, Zed/backoffice, 4× Glue, backend-gateway, … —
+host-routed site blocks in a single process; the front controllers select the
+application, so no per-app process is needed), a `cli` container, a `worker`
 (queue consumer + supercronic OMS scheduler), MariaDB, session + key-value
 Valkey, RabbitMQ (vhost/user provisioned on every `up`), OpenSearch, Mailpit —
 plus one shared always-on Caddy front-proxy that host-routes

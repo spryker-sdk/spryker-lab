@@ -61,17 +61,10 @@ func Generate(c *deploy.Config, outDir, dataDir string) error {
 		{filepath.Join(outDir, "proxy.compose.yml"), []byte(proxyCompose), 0o644},
 		{filepath.Join(outDir, "crontab"), []byte(Crontab(c, DefaultCronJobs)), 0o644},
 		{filepath.Join(outDir, "mariadb.cnf"), []byte(MariaDBCnf()), 0o644},
-	}
-	for _, ep := range c.Endpoints() {
-		writes = append(writes, struct {
-			path string
-			data []byte
-			mode os.FileMode
-		}{
-			filepath.Join(outDir, "caddy", serviceSlug(ep.Host)+".Caddyfile"),
-			[]byte(AppCaddyfile(ep)),
-			0o644,
-		})
+		// Phase 2 consolidation: ONE app Caddyfile with a host-matched handle
+		// block per endpoint, mounted into the single app service — replaces
+		// the per-endpoint caddy/<slug>.Caddyfile files.
+		{filepath.Join(outDir, "caddy", "app.Caddyfile"), []byte(AppCaddyfile(c)), 0o644},
 	}
 	for _, w := range writes {
 		if err := os.WriteFile(w.path, w.data, w.mode); err != nil {

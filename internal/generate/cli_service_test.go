@@ -23,7 +23,7 @@ func TestCompose_IncludesCliService(t *testing.T) {
 			Command     []string          `yaml:"command"`
 			WorkingDir  string            `yaml:"working_dir"`
 			EnvFile     []string          `yaml:"env_file"`
-			Networks    []string          `yaml:"networks"`
+			Networks    map[string]any    `yaml:"networks"`
 			Environment map[string]string `yaml:"environment"`
 			DependsOn   []string          `yaml:"depends_on"`
 			Volumes     []string          `yaml:"volumes"`

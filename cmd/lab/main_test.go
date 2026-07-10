@@ -65,6 +65,12 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Setenv("LAB_SCRIPTS_DIR", scratchScriptsDir)
+	// ensureAppImage (the `up` pre-step) probes the app image through the
+	// dockerInspect seam; stub it binary-wide to "present" so no test in this
+	// package shells out to a real daemon or records surprise pull calls in
+	// the fakeRunCmd argv assertions. Tests exercising the pull path itself
+	// override this per-test with a failing fake.
+	dockerInspect = func(image string) ([]byte, error) { return []byte("[]"), nil }
 	// os.Exit below skips deferred calls, so the cleanup must run inline
 	// after m.Run() returns rather than via defer.
 	code := m.Run()
@@ -118,6 +124,93 @@ func fakeRunCmd(calls *[][]string, failMatch string) execer {
 			return fmt.Errorf("simulated failure for %v", call)
 		}
 		return nil
+	}
+}
+
+// TestEnsureAppImage_PresentIsNoOp: the common case — the image exists, no
+// docker pull/tag runs.
+func TestEnsureAppImage_PresentIsNoOp(t *testing.T) {
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "")
+
+	var out bytes.Buffer
+	if err := ensureAppImage(&out); err != nil {
+		t.Fatalf("ensureAppImage: %v", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("expected no docker invocations when image present, got %v", calls)
+	}
+}
+
+// TestEnsureAppImage_MissingLocalTag_PullsPublishedAndRetags: a fresh machine
+// (no locally built app image) must pull the CI-published image and retag it
+// as the local tag instead of demanding the ~20-min local build.
+func TestEnsureAppImage_MissingLocalTag_PullsPublishedAndRetags(t *testing.T) {
+	prevInspect := dockerInspect
+	t.Cleanup(func() { dockerInspect = prevInspect })
+	dockerInspect = func(image string) ([]byte, error) { return nil, fmt.Errorf("not found") }
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "")
+
+	var out bytes.Buffer
+	if err := ensureAppImage(&out); err != nil {
+		t.Fatalf("ensureAppImage: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("expected pull + tag, got %v", calls)
+	}
+	if got := strings.Join(calls[0], " "); got != "docker pull "+generate.PublishedAppImage {
+		t.Errorf("call[0] = %q, want pull of the published image", got)
+	}
+	if got := strings.Join(calls[1], " "); got != "docker tag "+generate.PublishedAppImage+" "+generate.AppImage {
+		t.Errorf("call[1] = %q, want retag as the local tag", got)
+	}
+}
+
+// TestEnsureAppImage_OverrideMissing_PullsVerbatim: an explicit LAB_APP_IMAGE
+// that is absent locally is pulled as-is, never retagged.
+func TestEnsureAppImage_OverrideMissing_PullsVerbatim(t *testing.T) {
+	t.Setenv("LAB_APP_IMAGE", "registry.example.com/team/app:v42")
+	prevInspect := dockerInspect
+	t.Cleanup(func() { dockerInspect = prevInspect })
+	dockerInspect = func(image string) ([]byte, error) { return nil, fmt.Errorf("not found") }
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "")
+
+	var out bytes.Buffer
+	if err := ensureAppImage(&out); err != nil {
+		t.Fatalf("ensureAppImage: %v", err)
+	}
+	if len(calls) != 1 || strings.Join(calls[0], " ") != "docker pull registry.example.com/team/app:v42" {
+		t.Fatalf("expected exactly one verbatim pull, got %v", calls)
+	}
+}
+
+// TestEnsureAppImage_PullFails_NamesTheLocalBuildFallback: with no published
+// image reachable (offline / not yet published), the error must tell the
+// operator how to build locally.
+func TestEnsureAppImage_PullFails_NamesTheLocalBuildFallback(t *testing.T) {
+	prevInspect := dockerInspect
+	t.Cleanup(func() { dockerInspect = prevInspect })
+	dockerInspect = func(image string) ([]byte, error) { return nil, fmt.Errorf("not found") }
+	prevRunCmd := runCmd
+	t.Cleanup(func() { runCmd = prevRunCmd })
+	var calls [][]string
+	runCmd = fakeRunCmd(&calls, "docker pull")
+
+	var out bytes.Buffer
+	err := ensureAppImage(&out)
+	if err == nil {
+		t.Fatal("expected error when the published-image pull fails")
+	}
+	if !strings.Contains(err.Error(), "docker build -t "+generate.AppImage) {
+		t.Errorf("error must name the local-build fallback, got %q", err)
 	}
 }
 

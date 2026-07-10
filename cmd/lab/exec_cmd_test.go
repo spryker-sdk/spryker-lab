@@ -19,13 +19,25 @@ func TestRun_UnknownSubcommandStillFails(t *testing.T) {
 }
 
 func TestRun_ConsoleRecognised_NoUnknownCommandError(t *testing.T) {
+	// Stub the exec seam like every other dispatch test: the old version let
+	// the plan run against the REAL docker CLI on the assumption that docker
+	// is absent under `go test` — on a dev machine with docker installed the
+	// real `docker compose exec` blocks and the whole package times out
+	// (observed live, 2026-07-10: 600s hang).
+	prev := runExecPlan
+	t.Cleanup(func() { runExecPlan = prev })
+	var calls [][]string
+	runExecPlan = fakeExecPlanRunner(&calls)
+
 	var out, errBuf bytes.Buffer
-	// --store lets store-resolution succeed without a deploy file; docker is absent
-	// in the unit environment so this will fail to *run*, but it must be dispatched
-	// as `console`, never rejected as an unknown command.
+	// --store lets store-resolution succeed without a deploy file; it must be
+	// dispatched as `console`, never rejected as an unknown command.
 	run([]string{"console", "--store", "DE", "cache:empty-all"}, &out, &errBuf)
 	if strings.Contains(errBuf.String(), "unknown command") {
 		t.Fatalf("console was not dispatched: %q", errBuf.String())
+	}
+	if len(calls) == 0 {
+		t.Fatal("console was never dispatched to the exec seam")
 	}
 }
 

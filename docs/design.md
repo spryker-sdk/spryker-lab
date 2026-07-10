@@ -77,12 +77,20 @@ is process-global while entry-points need different values, so a worktree runs
 with its own env, sharing the code mount. That per-app fan-out drives the
 container/port arithmetic in Phase 2 (≈8 app processes × N worktrees).
 
-**Open cheap spike (G):** FrankenPHP/Caddy supports a per-site `env` directive
-on `php_server`. If Spryker's bootstrap reads `APPLICATION` via `$_SERVER` (or
-can be nudged to), one FrankenPHP process could serve all entry-points and the
-per-app fan-out collapses — a big saving on the Phase-2 arithmetic. Worth ~30
-minutes to disprove before Phase 2; the design assumes the conservative
-one-process-per-app answer until then.
+**Spike G — RESOLVED (2026-07-10): the fan-out premise was false.** The suite's
+front controllers define `APPLICATION` themselves
+(`public/<App>/index.php: define('APPLICATION', 'YVES')`), and the suite has
+**no consumer** of `SPRYKER_SERVED_HOST` or `getenv('APPLICATION')` — so per-app
+process env was never load-bearing for web traffic; the routed document root
+selects the application. One FrankenPHP process with host-matched handle blocks
+serves every entry-point (live-verified: the merged container answers
+byte-identically to the dedicated ones). The generator therefore emits **one
+`app` service** whose Caddyfile matches each endpoint's public hostname *and*
+its retired per-endpoint compose slug (kept resolvable as network aliases so
+`SPRYKER_ZED_HOST` et al. are unchanged). Container count per worktree:
+9 (app, cli, worker, 6 sidecars) instead of 18 — and one 2×CPU PHP thread pool
+instead of ten. The Phase-2 arithmetic collapses to ~1 app container × N
+worktrees.
 
 Backing services run as minimal stock sidecars in one generated compose file:
 

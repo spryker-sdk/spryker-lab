@@ -29,18 +29,33 @@ type composeService struct {
 	// container). Compose's own precedence (`environment:` wins over
 	// `env_file:` on overlapping keys) keeps the per-endpoint inline values
 	// above authoritative.
-	EnvFile     []string       `yaml:"env_file,omitempty"`
-	Volumes     []string       `yaml:"volumes,omitempty"`
-	WorkingDir  string         `yaml:"working_dir,omitempty"`
-	DependsOn   []string       `yaml:"depends_on,omitempty"`
-	Networks    []string       `yaml:"networks,omitempty"`
-	Restart     string         `yaml:"restart,omitempty"`
-	Healthcheck *composeHealth `yaml:"healthcheck,omitempty"`
+	EnvFile    []string `yaml:"env_file,omitempty"`
+	Volumes    []string `yaml:"volumes,omitempty"`
+	WorkingDir string   `yaml:"working_dir,omitempty"`
+	DependsOn  []string `yaml:"depends_on,omitempty"`
+	// Networks uses compose-spec's MAPPING form (`networks: {default: null}`)
+	// rather than the list form, because the single app service needs
+	// per-network aliases: it claims the retired per-endpoint service slugs
+	// (app-yves-eu, app-backend-gateway-eu, ...) so SprykerEnv's inter-app
+	// hosts keep resolving on the compose network (Phase 2 consolidation). A
+	// nil *serviceNetwork marshals as `null`, compose-spec's plain-attachment
+	// spelling.
+	Networks    map[string]*serviceNetwork `yaml:"networks,omitempty"`
+	Restart     string                     `yaml:"restart,omitempty"`
+	Healthcheck *composeHealth             `yaml:"healthcheck,omitempty"`
 	// Profiles gates a service behind `docker compose --profile <name> ...`
 	// (Task 4's one-shot "assets" builder): compose never starts a
 	// profile-gated service on a bare `up`/`up --wait`, only on an explicit
 	// `--profile <name> run|up` naming it.
 	Profiles []string `yaml:"profiles,omitempty"`
+}
+
+// serviceNetwork is one service-level network attachment (the value side of
+// composeService.Networks' mapping form). Aliases adds compose network
+// aliases — extra DNS names other containers on that network resolve to this
+// service.
+type serviceNetwork struct {
+	Aliases []string `yaml:"aliases,omitempty"`
 }
 
 // composeNetwork is a top-level compose network declaration. The zero value
@@ -54,6 +69,9 @@ type composeNetwork struct {
 type composeFile struct {
 	Services map[string]composeService `yaml:"services"`
 	Networks map[string]composeNetwork `yaml:"networks,omitempty"`
+	// Volumes declares named volumes (currently only the assets builder's
+	// npm cache); a nil value marshals as `null`, compose's plain declaration.
+	Volumes map[string]*struct{} `yaml:"volumes,omitempty"`
 }
 
 // DataDirStoreKeys names the four datastore sidecars whose data dirs get a
@@ -149,13 +167,17 @@ func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeServic
 			// RabbitMQ ships no baked HEALTHCHECK (LavinMQ did), so add one or
 			// `up --wait` treats the broker as ready the moment the container
 			// starts — before the node and its management listener (:15672,
-			// which broker-init curls) actually accept connections.
-			// check_port_connectivity probes every configured listener,
-			// including the management plugin's, so "healthy" means broker-init
-			// can reach the mgmt API.
+			// which broker-init curls) actually accept connections. The probe
+			// checks both the AMQP (5672) and management (15672) listeners with
+			// nc, NOT rabbitmq-diagnostics: the diagnostics CLI boots a whole
+			// Erlang VM per probe, which at a 10s interval kept the broker
+			// container's CPU permanently hot (observed live, 2026-07-10 —
+			// docker stats snapshots caught it at ~58%). TCP connects cost
+			// nothing, so the interval can also drop to 5s for faster
+			// `up --wait` gating.
 			Healthcheck: &composeHealth{
-				Test:     []string{"CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"},
-				Interval: "10s", Timeout: "10s", Retries: 15,
+				Test:     []string{"CMD-SHELL", "nc -z 127.0.0.1 5672 && nc -z 127.0.0.1 15672"},
+				Interval: "5s", Timeout: "3s", Retries: 30,
 			},
 		},
 		"search": {
@@ -228,6 +250,7 @@ func Compose(c *deploy.Config, dataDir string) ([]byte, error) {
 			"default":    {},
 			"lab-shared": {External: true},
 		},
+		Volumes: map[string]*struct{}{npmCacheVolume: nil},
 	}
 	return yaml.Marshal(cf)
 }

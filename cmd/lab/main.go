@@ -124,6 +124,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
+		// The app image must exist in the local daemon BEFORE Generate() runs
+		// (its digest pinning inspects every emitted image). A fresh machine
+		// pulls the published multi-arch image (~280 MB, a couple of minutes)
+		// instead of paying the ~20-min local extension-compile build.
+		if err := ensureAppImage(stdout); err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
 		dataDir, err := labDataDir()
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
@@ -317,7 +325,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAssetsCmd(args[1:], stdout, stderr)
 	case "snapshot":
 		if len(args) < 2 {
-			fmt.Fprintln(stderr, "usage: lab snapshot <build|list|prune|verify> [flags]")
+			fmt.Fprintln(stderr, "usage: lab snapshot <build|list|prune|verify|export|import> [flags]")
 			return 2
 		}
 		switch args[1] {
@@ -374,8 +382,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 0
 		case "verify":
 			return runSnapshotVerify(args[2:], stdout, stderr)
+		case "export":
+			// Team sharing (Phase 2 perf pass): ONE person pays the 10–15 min
+			// `snapshot build`; everyone else imports the archive in ~a minute
+			// and boots seeded in ~20 s.
+			fs := flag.NewFlagSet("snapshot export", flag.ContinueOnError)
+			fs.SetOutput(stderr)
+			version := fs.String("version", "", "golden-set version to export (default: newest for the engine)")
+			outFile := fs.String("file", "", "output archive path (default: <version>.golden.tar.gz)")
+			if err := fs.Parse(args[2:]); err != nil {
+				return 2
+			}
+			return runSnapshotExport(*version, *outFile, stdout, stderr)
+		case "import":
+			fs := flag.NewFlagSet("snapshot import", flag.ContinueOnError)
+			fs.SetOutput(stderr)
+			if err := fs.Parse(args[2:]); err != nil {
+				return 2
+			}
+			if fs.NArg() != 1 {
+				fmt.Fprintln(stderr, "usage: lab snapshot import <archive.golden.tar.gz>")
+				return 2
+			}
+			return runSnapshotImport(fs.Arg(0), stdout, stderr)
 		default:
-			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list|prune|verify\n", args[1])
+			fmt.Fprintf(stderr, "usage: unknown snapshot subcommand %q; expected build|list|prune|verify|export|import\n", args[1])
 			return 2
 		}
 	default:
@@ -563,6 +594,62 @@ func runSnapshotBuild(version, suite, out string, stdout, stderr io.Writer) int 
 	return 0
 }
 
+// runSnapshotExport streams one golden set into a shareable .golden.tar.gz —
+// the producer side of team sharing (one machine builds, the rest import).
+func runSnapshotExport(version, outFile string, stdout, stderr io.Writer) int {
+	l := snapshot.NewLayout(defaultGoldenRoot())
+	if version == "" {
+		v, err := snapshot.NewestGolden(l, goldenEngine())
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		version = v
+	}
+	if outFile == "" {
+		outFile = version + ".golden.tar.gz"
+	}
+	f, err := os.Create(outFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	if err := snapshot.Export(l, version, f); err != nil {
+		f.Close()
+		os.Remove(outFile)
+		fmt.Fprintf(stderr, "error: export %s: %v\n", version, err)
+		return 1
+	}
+	if err := f.Close(); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	info, _ := os.Stat(outFile)
+	fmt.Fprintf(stdout, "exported golden set %s to %s (%d bytes)\n", version, outFile, info.Size())
+	return 0
+}
+
+// runSnapshotImport unpacks a shared golden-set archive into the local golden
+// store — the consumer side: import once (~a minute), then `lab up --seed`
+// boots seeded in ~20 s with no local install+publish ever run.
+func runSnapshotImport(file string, stdout, stderr io.Writer) int {
+	f, err := os.Open(file)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	defer f.Close()
+	l := snapshot.NewLayout(defaultGoldenRoot())
+	m, err := snapshot.Import(l, f)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: import: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "imported golden set %s (engine=%s, suite=%s, %d bytes) — seed with: lab up --seed --golden %s\n",
+		m.Version, m.Engine, m.SuiteSHA, m.Metrics.TotalSizeBytes, m.Version)
+	return 0
+}
+
 // gitSHA returns the short git SHA of dir's checkout, or "unknown" if dir
 // isn't a git checkout (or git isn't available) — best-effort provenance,
 // never a hard failure for `snapshot build`.
@@ -572,6 +659,38 @@ func gitSHA(dir string) string {
 		return "unknown"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// ensureAppImage makes sure the app image the generator will emit exists in
+// the local daemon. Resolution order:
+//
+//  1. already present (the common case after the first `lab up`) — no-op;
+//  2. LAB_APP_IMAGE override set but absent — `docker pull` it verbatim;
+//  3. the default local tag (generate.AppImage) absent — pull the CI-built
+//     generate.PublishedAppImage and retag it as the local tag, replacing the
+//     ~20-min local `docker build` with a ~280 MB pull. The local-build path
+//     stays available (and is named in the error) for offline machines or
+//     image hacking.
+func ensureAppImage(stdout io.Writer) error {
+	img := generate.ResolvedAppImage()
+	if _, err := dockerInspect(img); err == nil {
+		return nil
+	}
+	if img != generate.AppImage {
+		fmt.Fprintf(stdout, "app image %s not present locally — pulling...\n", img)
+		if err := runCmd("docker", "pull", img); err != nil {
+			return fmt.Errorf("pull app image %s (LAB_APP_IMAGE): %w", img, err)
+		}
+		return nil
+	}
+	fmt.Fprintf(stdout, "app image %s not built locally — pulling published %s instead (replaces the ~20-min local build)...\n", img, generate.PublishedAppImage)
+	if err := runCmd("docker", "pull", generate.PublishedAppImage); err != nil {
+		return fmt.Errorf("pull %s failed and %s is not built locally; either build it:\n  docker build -t %s -f images/app/Dockerfile.alpine images/app\nor set LAB_APP_IMAGE to a reachable image: %w", generate.PublishedAppImage, img, img, err)
+	}
+	if err := runCmd("docker", "tag", generate.PublishedAppImage, img); err != nil {
+		return fmt.Errorf("tag %s as %s: %w", generate.PublishedAppImage, img, err)
+	}
+	return nil
 }
 
 // dockerInspect wraps `docker image inspect` for snapshot.ResolveStoreDigests.

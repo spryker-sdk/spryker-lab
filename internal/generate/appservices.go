@@ -10,9 +10,25 @@ import (
 	"spryker-lab/internal/deploy"
 )
 
-// AppImage is the Phase-1b FrankenPHP image serving all entry-points. Pin by
-// digest once the image is published.
+// AppImage is the default local tag of the Phase-1b FrankenPHP image serving
+// all entry-points (the ~20-min `docker build` documented in images/app).
 const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 2026-07-02
+
+// PublishedAppImage is the CI-built multi-arch app image on GHCR
+// (.github/workflows/app-image.yml). `lab up` pulls + retags it as AppImage
+// when neither is present locally, so a fresh machine never pays the ~20-min
+// extension-compile build — pulling ~280 MB replaces it.
+const PublishedAppImage = "ghcr.io/spryker-sdk/spryker-lab/app:latest"
+
+// ResolvedAppImage is the app image every app/cli/worker service actually
+// uses: the LAB_APP_IMAGE env override (e.g. a team registry tag, or a pinned
+// PublishedAppImage digest) when set, else the local AppImage tag.
+func ResolvedAppImage() string {
+	if v := os.Getenv("LAB_APP_IMAGE"); v != "" {
+		return v
+	}
+	return AppImage
+}
 
 // ProxyImage is the shared front-proxy's fixed image (Task 6): a stock,
 // unmodified Caddy — all the routing logic lives in the generated Caddyfile
@@ -35,7 +51,25 @@ const NodeImage = "node:24"
 // CLI) and triggers postinstall (mp:update:paths); the three build scripts
 // then run in sequence: Yves' storefront CSS/JS, Zed's admin bundle, and the
 // Merchant Portal's Angular build.
-const AssetsCommand = "npm ci && npm run yves && npm run zed && npm run mp:build"
+//
+// Two cold-start cuts (Phase 2 perf pass):
+//   - `npm ci` blows away node_modules and reinstalls everything even when
+//     nothing changed; a package-lock.json checksum marker written INTO
+//     node_modules (so wiping node_modules invalidates it by construction)
+//     skips the reinstall on re-runs — rebuilding only assets after a code
+//     change costs the webpack time, not webpack + full reinstall.
+//   - the npm download cache persists in the lab-npm-cache named volume
+//     (AssetsService below), so even a real reinstall after a lockfile bump
+//     hits warm tarballs instead of the network.
+const AssetsCommand = "if [ -f node_modules/.lab-package-lock.sha256 ] && " +
+	"sha256sum -c node_modules/.lab-package-lock.sha256 >/dev/null 2>&1; then " +
+	"echo 'lab assets: package-lock.json unchanged, skipping npm ci'; else " +
+	"npm ci && sha256sum package-lock.json > node_modules/.lab-package-lock.sha256; fi" +
+	" && npm run yves && npm run zed && npm run mp:build"
+
+// npmCacheVolume is the named volume persisting npm's download cache across
+// one-shot assets builds (declared as a top-level volume by Compose()).
+const npmCacheVolume = "lab-npm-cache"
 
 // AssetsService is the disposable, one-shot frontend-assets builder (Task
 // 4): gated behind the "build" compose profile so a bare `docker compose
@@ -55,11 +89,16 @@ const AssetsCommand = "npm ci && npm run yves && npm run zed && npm run mp:build
 // healthcheck (nothing on :80 to probe).
 func AssetsService() composeService {
 	return composeService{
-		Image:      NodeImage,
-		Command:    []string{"sh", "-c", AssetsCommand},
-		Volumes:    []string{"${SUITE_DIR:-../suite}:/app"},
+		Image:   NodeImage,
+		Command: []string{"sh", "-c", AssetsCommand},
+		Volumes: []string{
+			"${SUITE_DIR:-../suite}:/app",
+			// Warm npm cache across builds (see AssetsCommand). The node:24
+			// image runs as root, so npm's cache is /root/.npm.
+			npmCacheVolume + ":/root/.npm",
+		},
 		WorkingDir: "/app",
-		Networks:   []string{"default"},
+		Networks:   map[string]*serviceNetwork{"default": nil},
 		Profiles:   []string{"build"},
 	}
 }
@@ -86,60 +125,73 @@ func sharedEnvMap(c *deploy.Config) map[string]string {
 	return m
 }
 
-// AppServices builds one FrankenPHP app service per endpoint plus one
-// long-lived cli service, to be merged into the 1a sidecar compose map
-// (Generate(), Task 5). Design: the APPLICATION env is process-global, so
-// each entry-point gets its own process (its own service), all from the one
-// AppImage, sharing the suite code mount. There is deliberately no service
-// named "app" — callers address the per-endpoint services by their slugs
-// (AppServiceNames) or the "cli" service.
+// AppServices builds the single FrankenPHP app service serving every
+// entry-point plus the long-lived cli and worker services, to be merged into
+// the 1a sidecar compose map (Generate(), Task 5).
+//
+// Phase 2 consolidation: ONE app container, not one per endpoint. The suite's
+// front controllers define APPLICATION themselves (public/<App>/index.php),
+// so the "APPLICATION env is process-global" constraint that drove the
+// per-endpoint fan-out never actually bound web traffic — routing selects the
+// app. One FrankenPHP process with host-matched handle blocks (AppCaddyfile)
+// replaces ~9 identical containers, each of which idled its own 2×CPU PHP
+// thread pool. Live-verified (Spike G, 2026-07-10): merged container answers
+// byte-identically to the dedicated ones for Yves/Backoffice/Glue.
+//
+// Inter-app traffic compatibility: SPRYKER_ZED_HOST et al. (SprykerEnv) still
+// name the old per-endpoint slugs (app-backend-gateway-eu, ...). The app
+// service claims every slug as a compose network alias, and AppCaddyfile
+// host-matches the slug alongside the public hostname — so Yves→Zed RPC and
+// the Glue hosts keep resolving with zero env churn.
 func AppServices(c *deploy.Config) map[string]composeService {
 	shared := sharedEnvMap(c)
 
 	out := map[string]composeService{}
+	appEnv := map[string]string{}
+	for k, v := range shared {
+		appEnv[k] = v
+	}
+	if eps := c.Endpoints(); len(eps) > 0 {
+		// Single-region Phase 1/2: every endpoint carries the same region, so
+		// the first endpoint's region is THE code bucket.
+		appEnv["SPRYKER_CODE_BUCKET"] = eps[0].Region
+	}
+	aliases := make([]string, 0, len(c.Endpoints()))
 	for _, ep := range c.Endpoints() {
-		env := map[string]string{}
-		for k, v := range shared {
-			env[k] = v
-		}
-		env["APPLICATION"] = ep.EntryPoint
-		// LAB_ENTRYPOINT is the Phase-1b image's own contract var: its baked
-		// entrypoint script renders /etc/frankenphp/Caddyfile's document
-		// root from it. Set alongside the pre-generated per-app Caddyfile
-		// mount (below) as a belt-and-suspenders fallback in case that
-		// mount's content and the script's own render ever diverge.
-		env["LAB_ENTRYPOINT"] = ep.EntryPoint
-		env["SPRYKER_CODE_BUCKET"] = ep.Region
-		env["SPRYKER_SERVED_HOST"] = ep.Host
-		name := serviceSlug(ep.Host)
-		out[name] = composeService{
-			Image: AppImage,
-			Volumes: []string{
-				"${SUITE_DIR:-../suite}:/app",
-				"./caddy/" + name + ".Caddyfile:/etc/frankenphp/Caddyfile:ro",
-			},
-			Environment: env,
-			// The generated app secrets (EnsureAppSecrets — customer
-			// remember-me, etc.) live only in env/spryker.env, never inlined
-			// here; without this every app container's SPRYKER_*_SECRET is
-			// empty and Symfony's SignatureHasher 500s ("A non-empty secret
-			// is required").
-			EnvFile:   []string{"./env/spryker.env"},
-			DependsOn: sidecarNames,
-			// default + the external lab-shared network the front-proxy
-			// routes over (amendment 2); `lab up` creates lab-shared
-			// (Task 6). No host ports: the shared proxy reaches every app
-			// service on the compose network.
-			Networks: []string{"default", "lab-shared"},
-			// Explicit healthcheck: every app service must probe the
-			// lab-specific endpoint itself rather than inherit the image's
-			// baked check (amendment 1).
-			Healthcheck: &composeHealth{
-				Test:     []string{"CMD", "curl", "-fsS", "http://localhost:80/lab-health"},
-				Interval: "5s", Timeout: "3s", Retries: 12,
-			},
-			Restart: "unless-stopped",
-		}
+		aliases = append(aliases, serviceSlug(ep.Host))
+	}
+	sort.Strings(aliases)
+	out["app"] = composeService{
+		Image: ResolvedAppImage(),
+		Volumes: []string{
+			"${SUITE_DIR:-../suite}:/app",
+			"./caddy/app.Caddyfile:/etc/frankenphp/Caddyfile:ro",
+		},
+		Environment: appEnv,
+		// The generated app secrets (EnsureAppSecrets — customer
+		// remember-me, etc.) live only in env/spryker.env, never inlined
+		// here; without this the app container's SPRYKER_*_SECRET is
+		// empty and Symfony's SignatureHasher 500s ("A non-empty secret
+		// is required").
+		EnvFile:   []string{"./env/spryker.env"},
+		DependsOn: sidecarNames,
+		// default + the external lab-shared network the front-proxy
+		// routes over (amendment 2); `lab up` creates lab-shared
+		// (Task 6). No host ports: the shared proxy reaches the app
+		// service on the compose network. The aliases keep the retired
+		// per-endpoint service names resolvable for inter-app clients.
+		Networks: map[string]*serviceNetwork{
+			"default":    {Aliases: aliases},
+			"lab-shared": nil,
+		},
+		// Explicit healthcheck: the app service must probe the
+		// lab-specific endpoint itself rather than inherit the image's
+		// baked check (amendment 1).
+		Healthcheck: &composeHealth{
+			Test:     []string{"CMD", "curl", "-fsS", "http://localhost:80/lab-health"},
+			Interval: "5s", Timeout: "3s", Retries: 12,
+		},
+		Restart: "unless-stopped",
 	}
 
 	cliEnv := map[string]string{}
@@ -156,7 +208,7 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	// services keep the image's 512M default (smoke finding, Task 8).
 	cliEnv["LAB_PHP_MEMORY_LIMIT"] = "-1"
 	out["cli"] = composeService{
-		Image:       AppImage,
+		Image:       ResolvedAppImage(),
 		Command:     []string{"sleep", "infinity"},
 		Volumes:     []string{"${SUITE_DIR:-../suite}:/app"},
 		WorkingDir:  "/app",
@@ -168,7 +220,7 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		DependsOn: sidecarNames,
 		// The cli service is a console/composer worker, not a routed
 		// entry-point: it never joins lab-shared (amendment 4).
-		Networks: []string{"default"},
+		Networks: map[string]*serviceNetwork{"default": nil},
 		Restart:  "unless-stopped",
 		// cli just sleeps forever — there is no web server inside it for
 		// anything to probe. Without this, it inherits AppImage's baked
@@ -184,7 +236,7 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		workerEnv[k] = v
 	}
 	out["worker"] = composeService{
-		Image:   AppImage,
+		Image:   ResolvedAppImage(),
 		Command: []string{"lab-worker"},
 		// The generated crontab (Task 3, Crontab()/Generate()) is mounted
 		// read-only at the exact path lab-worker's supervisor probes
@@ -207,7 +259,7 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		DependsOn: sidecarNames,
 		// A console/queue worker, not a routed entry-point: it never joins
 		// lab-shared (mirrors the cli service, amendment 4).
-		Networks: []string{"default"},
+		Networks: map[string]*serviceNetwork{"default": nil},
 		Restart:  "unless-stopped",
 		// Same wedge as cli (Task 8 smoke finding): worker has nothing on :80
 		// to probe, so it must not inherit AppImage's baked web healthcheck —
@@ -220,28 +272,14 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	return out
 }
 
-// AppServiceNames returns the sorted list of "app-*" compose service names
-// AppServices produces, excluding "cli" and "worker". Task 6 uses this to
-// address every app container (e.g. to wait for health) without a service
-// literally named "app" (amendment 5). Filtering by the "app-" prefix
-// (rather than blacklisting non-app names one by one) means any future
-// non-HTTP service AppServices grows — like "worker" — is excluded by
-// construction: worker has no HTTP endpoint to health-wait on and no
-// SIGUSR1 reload path, so it deliberately has no service-slug (per-endpoint
-// host-derived) name here; codegen freshness still reaches it because
-// lab-worker's supervisor loop restarts the child process against the
-// current bind-mounted code on every iteration.
+// AppServiceNames returns the compose service names serving HTTP entry-points
+// — since the Phase 2 consolidation that is exactly one service, "app". The
+// codegen-freshness fan-out (exec.FreshnessPlans) uses this to SIGUSR1 every
+// serving process; cli/worker are excluded by construction (no HTTP surface,
+// no SIGUSR1 reload path — lab-worker's supervisor loop restarts its child
+// against the current bind-mounted code on every iteration anyway).
 func AppServiceNames(c *deploy.Config) []string {
-	svcs := AppServices(c)
-	names := make([]string, 0, len(svcs))
-	for name := range svcs {
-		if !strings.HasPrefix(name, "app-") {
-			continue
-		}
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return []string{"app"}
 }
 
 // ProxyCompose is the thin, always-up shared front-proxy stack: a single

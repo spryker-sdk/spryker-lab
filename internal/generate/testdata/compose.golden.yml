@@ -1,11 +1,9 @@
 services:
-    app-backend-api-eu:
+    app:
         image: spryker-lab/app:local
         environment:
-            APPLICATION: BackendApi
             APPLICATION_ENV: docker.dev
             APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: BackendApi
             SPRYKER_BE_HOST: app-backoffice-eu
             SPRYKER_BE_PORT: "80"
             SPRYKER_BROKER_API_HOST: broker
@@ -43,7 +41,6 @@ services:
             SPRYKER_SEARCH_INDEX_PREFIX: eu_search
             SPRYKER_SEARCH_PORT: "9200"
             SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: backend-api.eu.spryker.local
             SPRYKER_SESSION_BE_HOST: session
             SPRYKER_SESSION_BE_NAMESPACE: "3"
             SPRYKER_SESSION_BE_PORT: "6379"
@@ -59,7 +56,7 @@ services:
             - ./env/spryker.env
         volumes:
             - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-backend-api-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
+            - ./caddy/app.Caddyfile:/etc/frankenphp/Caddyfile:ro
         depends_on:
             - database
             - session
@@ -68,656 +65,18 @@ services:
             - search
             - mail
         networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-backend-gateway-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: BackendGateway
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: BackendGateway
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: backend-gateway.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-backend-gateway-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-backoffice-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: Backoffice
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: Backoffice
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: backoffice.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-backoffice-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-date-time-configurator-example:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: Configurator
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: Configurator
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: date-time-configurator-example.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-date-time-configurator-example.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-glue-backend-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: GlueBackend
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: GlueBackend
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: glue-backend.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-glue-backend-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-glue-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: Glue
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: Glue
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: glue.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-glue-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-glue-storefront-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: GlueStorefront
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: GlueStorefront
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: glue-storefront.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-glue-storefront-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-mp-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: MerchantPortal
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: MerchantPortal
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: mp.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-mp-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
-        restart: unless-stopped
-        healthcheck:
-            test:
-                - CMD
-                - curl
-                - -fsS
-                - http://localhost:80/lab-health
-            interval: 5s
-            timeout: 3s
-            retries: 12
-    app-yves-eu:
-        image: spryker-lab/app:local
-        environment:
-            APPLICATION: Yves
-            APPLICATION_ENV: docker.dev
-            APPLICATION_STORE: DE
-            LAB_ENTRYPOINT: Yves
-            SPRYKER_BE_HOST: app-backoffice-eu
-            SPRYKER_BE_PORT: "80"
-            SPRYKER_BROKER_API_HOST: broker
-            SPRYKER_BROKER_API_PASSWORD: secret
-            SPRYKER_BROKER_API_PORT: "15672"
-            SPRYKER_BROKER_API_USERNAME: spryker
-            SPRYKER_BROKER_CONNECTIONS: '{"EU":{"RABBITMQ_HOST":"broker","RABBITMQ_PORT":"5672","RABBITMQ_USERNAME":"spryker","RABBITMQ_PASSWORD":"secret","RABBITMQ_VIRTUAL_HOST":"eu-docker"}}'
-            SPRYKER_BROKER_HOST: broker
-            SPRYKER_BROKER_NAMESPACE: eu-docker
-            SPRYKER_BROKER_PASSWORD: secret
-            SPRYKER_BROKER_PORT: "5672"
-            SPRYKER_BROKER_USERNAME: spryker
-            SPRYKER_CODE_BUCKET: EU
-            SPRYKER_CURRENT_REGION: EU
-            SPRYKER_DB_DATABASE: eu-docker
-            SPRYKER_DB_ENGINE: mysql
-            SPRYKER_DB_HOST: database
-            SPRYKER_DB_PASSWORD: secret
-            SPRYKER_DB_PORT: "3306"
-            SPRYKER_DB_USERNAME: spryker
-            SPRYKER_DEBUG_ENABLED: "1"
-            SPRYKER_DYNAMIC_STORE_MODE: "true"
-            SPRYKER_GLUE_BACKEND_HOST: app-glue-backend-eu
-            SPRYKER_GLUE_BACKEND_PORT: "80"
-            SPRYKER_GLUE_STOREFRONT_HOST: app-glue-storefront-eu
-            SPRYKER_GLUE_STOREFRONT_PORT: "80"
-            SPRYKER_KEY_VALUE_STORE_HOST: key_value_store
-            SPRYKER_KEY_VALUE_STORE_NAMESPACE: "1"
-            SPRYKER_KEY_VALUE_STORE_PORT: "6379"
-            SPRYKER_KEY_VALUE_STORE_PROTOCOL: tcp
-            SPRYKER_MAIL_SENDER_EMAIL: no-reply@spryker.local
-            SPRYKER_MAIL_SENDER_NAME: Spryker No-Reply
-            SPRYKER_REGION: EU
-            SPRYKER_SEARCH_HOST: search
-            SPRYKER_SEARCH_INDEX_PREFIX: eu_search
-            SPRYKER_SEARCH_PORT: "9200"
-            SPRYKER_SEARCH_PROTOCOL: http
-            SPRYKER_SERVED_HOST: yves.eu.spryker.local
-            SPRYKER_SESSION_BE_HOST: session
-            SPRYKER_SESSION_BE_NAMESPACE: "3"
-            SPRYKER_SESSION_BE_PORT: "6379"
-            SPRYKER_SESSION_BE_PROTOCOL: tcp
-            SPRYKER_SESSION_FE_HOST: session
-            SPRYKER_SESSION_FE_NAMESPACE: "2"
-            SPRYKER_SESSION_FE_PORT: "6379"
-            SPRYKER_SESSION_FE_PROTOCOL: tcp
-            SPRYKER_YVES_HOST_EU: yves.eu.spryker.local
-            SPRYKER_ZED_HOST: app-backend-gateway-eu
-            SPRYKER_ZED_PORT: "80"
-        env_file:
-            - ./env/spryker.env
-        volumes:
-            - ${SUITE_DIR:-../suite}:/app
-            - ./caddy/app-yves-eu.Caddyfile:/etc/frankenphp/Caddyfile:ro
-        depends_on:
-            - database
-            - session
-            - key_value_store
-            - broker
-            - search
-            - mail
-        networks:
-            - default
-            - lab-shared
+            default:
+                aliases:
+                    - app-backend-api-eu
+                    - app-backend-gateway-eu
+                    - app-backoffice-eu
+                    - app-date-time-configurator-example
+                    - app-glue-backend-eu
+                    - app-glue-eu
+                    - app-glue-storefront-eu
+                    - app-mp-eu
+                    - app-yves-eu
+            lab-shared: null
         restart: unless-stopped
         healthcheck:
             test:
@@ -733,12 +92,13 @@ services:
         command:
             - sh
             - -c
-            - npm ci && npm run yves && npm run zed && npm run mp:build
+            - 'if [ -f node_modules/.lab-package-lock.sha256 ] && sha256sum -c node_modules/.lab-package-lock.sha256 >/dev/null 2>&1; then echo ''lab assets: package-lock.json unchanged, skipping npm ci''; else npm ci && sha256sum package-lock.json > node_modules/.lab-package-lock.sha256; fi && npm run yves && npm run zed && npm run mp:build'
         volumes:
             - ${SUITE_DIR:-../suite}:/app
+            - lab-npm-cache:/root/.npm
         working_dir: /app
         networks:
-            - default
+            default: null
         profiles:
             - build
     broker:
@@ -748,13 +108,11 @@ services:
             RABBITMQ_DEFAULT_USER: spryker
         healthcheck:
             test:
-                - CMD
-                - rabbitmq-diagnostics
-                - -q
-                - check_port_connectivity
-            interval: 10s
-            timeout: 10s
-            retries: 15
+                - CMD-SHELL
+                - nc -z 127.0.0.1 5672 && nc -z 127.0.0.1 15672
+            interval: 5s
+            timeout: 3s
+            retries: 30
     cli:
         image: spryker-lab/app:local
         command:
@@ -825,7 +183,7 @@ services:
             - search
             - mail
         networks:
-            - default
+            default: null
         restart: unless-stopped
         healthcheck:
             test:
@@ -951,7 +309,7 @@ services:
             - search
             - mail
         networks:
-            - default
+            default: null
         restart: unless-stopped
         healthcheck:
             test:
@@ -960,3 +318,5 @@ networks:
     default: {}
     lab-shared:
         external: true
+volumes:
+    lab-npm-cache: null

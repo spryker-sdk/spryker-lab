@@ -54,7 +54,7 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"compose.yml", "Caddyfile", "env/app.env", "env/spryker.env", "proxy.compose.yml",
-		"caddy/app-yves-eu.Caddyfile", "caddy/app-backend-api-eu.Caddyfile", "crontab", "mariadb.cnf",
+		"caddy/app.Caddyfile", "crontab", "mariadb.cnf",
 	} {
 		if _, err := os.Stat(filepath.Join(out, rel)); err != nil {
 			t.Errorf("missing %s: %v", rel, err)
@@ -90,11 +90,11 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	if err := yaml.Unmarshal(b, &parsed); err != nil {
 		t.Fatalf("emitted compose not valid YAML: %v", err)
 	}
-	// 6 sidecars + 9 app + cli + worker + assets (Task 4) = 18.
-	if len(parsed.Services) != 18 {
-		t.Errorf("compose has %d services, want 18", len(parsed.Services))
+	// 6 sidecars + 1 app (Phase 2 consolidation) + cli + worker + assets = 10.
+	if len(parsed.Services) != 10 {
+		t.Errorf("compose has %d services, want 10", len(parsed.Services))
 	}
-	for _, svc := range []string{"database", "app-yves-eu", "app-backoffice-eu", "cli"} {
+	for _, svc := range []string{"database", "app", "cli", "worker"} {
 		if _, ok := parsed.Services[svc]; !ok {
 			t.Errorf("compose missing service %q", svc)
 		}
@@ -107,7 +107,7 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 	}
 
 	// Every registry-backed image in the emitted compose file must be pinned
-	// (amendment 6). AppImage (app-* + cli) is a local-only, never-pushed
+	// (amendment 6). AppImage (app + cli + worker) is a local-only, never-pushed
 	// image: it has no registry digest to pin to, so it's expected to carry
 	// the plain tag unchanged (see images.go's parseDigestInspectOutput).
 	var svcOut struct {
@@ -119,7 +119,7 @@ func TestGenerate_WritesFullStack(t *testing.T) {
 		t.Fatalf("re-parse compose: %v", err)
 	}
 	for name, svc := range svcOut.Services {
-		if name == "cli" || name == "worker" || strings.HasPrefix(name, "app-") {
+		if name == "cli" || name == "worker" || name == "app" {
 			if svc.Image != AppImage {
 				t.Errorf("service %q image %q, want plain %q (local-only image)", name, svc.Image, AppImage)
 			}

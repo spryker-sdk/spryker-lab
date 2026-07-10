@@ -10,15 +10,15 @@ import (
 	"spryker-lab/internal/deploy"
 )
 
-func TestAppServices_PerEndpointPlusCli(t *testing.T) {
+func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	svcs := AppServices(c)
-	// One app service per endpoint (9) + cli + worker = 11.
-	if len(svcs) != 11 {
-		t.Fatalf("got %d app/cli/worker services, want 11: %v", len(svcs), keys(svcs))
+	// Phase 2 consolidation: ONE app service for all endpoints + cli + worker.
+	if len(svcs) != 3 {
+		t.Fatalf("got %d app/cli/worker services, want 3: %v", len(svcs), keys(svcs))
 	}
 	cli, ok := svcs["cli"]
 	if !ok {
@@ -37,7 +37,9 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if strings.Contains(joinedCliVolumes, ".:/data") {
 		t.Errorf("cli must never mount .:/data: %v", cli.Volumes)
 	}
-	if len(cli.Networks) != 1 || cli.Networks[0] != "default" {
+	if len(cli.Networks) != 1 {
+		t.Errorf("cli networks = %v, want [default]", cli.Networks)
+	} else if _, ok := cli.Networks["default"]; !ok {
 		t.Errorf("cli networks = %v, want [default]", cli.Networks)
 	}
 	// The cli service has nothing listening on :80 to probe, so it must not
@@ -95,7 +97,9 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 	if len(worker.DependsOn) == 0 {
 		t.Errorf("worker must depend_on the sidecars")
 	}
-	if len(worker.Networks) != 1 || worker.Networks[0] != "default" {
+	if len(worker.Networks) != 1 {
+		t.Errorf("worker networks = %v, want [default]", worker.Networks)
+	} else if _, ok := worker.Networks["default"]; !ok {
 		t.Errorf("worker networks = %v, want [default]", worker.Networks)
 	}
 	if worker.Restart != "unless-stopped" {
@@ -108,47 +112,74 @@ func TestAppServices_PerEndpointPlusCli(t *testing.T) {
 		t.Errorf("worker healthcheck = %+v, want disabled (test: [NONE])", worker.Healthcheck)
 	}
 
-	yves, ok := svcs["app-yves-eu"]
+	app, ok := svcs["app"]
 	if !ok {
-		t.Fatalf("app-yves-eu missing: %v", keys(svcs))
+		t.Fatalf("app service missing: %v", keys(svcs))
 	}
-	if yves.Image != AppImage {
-		t.Errorf("app image = %q, want %q", yves.Image, AppImage)
+	if app.Image != AppImage {
+		t.Errorf("app image = %q, want %q", app.Image, AppImage)
 	}
-	if yves.Environment["APPLICATION"] != "Yves" {
-		t.Errorf("app-yves APPLICATION = %q, want Yves", yves.Environment["APPLICATION"])
+	// The per-endpoint env vars of the retired one-container-per-app topology
+	// are gone: APPLICATION comes from each front controller's own define(),
+	// LAB_ENTRYPOINT/SPRYKER_SERVED_HOST had no consumer (Spike G).
+	for _, k := range []string{"APPLICATION", "LAB_ENTRYPOINT", "SPRYKER_SERVED_HOST"} {
+		if v, ok := app.Environment[k]; ok {
+			t.Errorf("app must not set %s (got %q) — routing selects the entry-point", k, v)
+		}
 	}
-	// LAB_ENTRYPOINT is the Phase-1b image's own contract var for selecting
-	// the served front-controller directory.
-	if yves.Environment["LAB_ENTRYPOINT"] != "Yves" {
-		t.Errorf("app-yves LAB_ENTRYPOINT = %q, want Yves", yves.Environment["LAB_ENTRYPOINT"])
+	if app.Environment["SPRYKER_CODE_BUCKET"] != "EU" {
+		t.Errorf("app SPRYKER_CODE_BUCKET = %q, want EU", app.Environment["SPRYKER_CODE_BUCKET"])
 	}
 	// Shared SPRYKER_* env is present on the app service too.
-	if yves.Environment["SPRYKER_DB_HOST"] != "database" {
-		t.Errorf("app-yves missing shared SPRYKER_DB_HOST: %v", yves.Environment)
+	if app.Environment["SPRYKER_DB_HOST"] != "database" {
+		t.Errorf("app missing shared SPRYKER_DB_HOST: %v", app.Environment)
 	}
-	// The app Caddyfile fragment is mounted at the baked FrankenPHP path.
-	joined := strings.Join(yves.Volumes, "\n")
-	if !strings.Contains(joined, "/etc/frankenphp/Caddyfile") {
-		t.Errorf("app-yves missing /etc/frankenphp/Caddyfile mount: %v", yves.Volumes)
+	// The single multi-endpoint Caddyfile is mounted at the baked FrankenPHP path.
+	joined := strings.Join(app.Volumes, "\n")
+	if !strings.Contains(joined, "./caddy/app.Caddyfile:/etc/frankenphp/Caddyfile:ro") {
+		t.Errorf("app missing caddy/app.Caddyfile mount at /etc/frankenphp/Caddyfile: %v", app.Volumes)
 	}
-	// App services join both the default network and the external lab-shared
-	// network the front-proxy routes over (amendment 2).
-	wantNetworks := map[string]bool{"default": true, "lab-shared": true}
-	if len(yves.Networks) != 2 || !wantNetworks[yves.Networks[0]] || !wantNetworks[yves.Networks[1]] {
-		t.Errorf("app-yves networks = %v, want default+lab-shared", yves.Networks)
+	// The app service joins both the default network and the external
+	// lab-shared network the front-proxy routes over (amendment 2), and on
+	// default it claims every retired per-endpoint slug as an alias so
+	// SprykerEnv's inter-app hosts (SPRYKER_ZED_HOST=app-backend-gateway-eu,
+	// ...) keep resolving.
+	if len(app.Networks) != 2 {
+		t.Fatalf("app networks = %v, want default+lab-shared", app.Networks)
+	}
+	def, ok := app.Networks["default"]
+	if !ok || def == nil {
+		t.Fatalf("app default network attachment missing or aliasless: %v", app.Networks)
+	}
+	if _, ok := app.Networks["lab-shared"]; !ok {
+		t.Errorf("app must join lab-shared: %v", app.Networks)
+	}
+	if len(def.Aliases) != 9 {
+		t.Errorf("app default aliases = %v, want 9 endpoint slugs", def.Aliases)
+	}
+	for _, want := range []string{"app-yves-eu", "app-backend-gateway-eu", "app-backoffice-eu", "app-glue-backend-eu", "app-glue-storefront-eu"} {
+		found := false
+		for _, a := range def.Aliases {
+			if a == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("app default aliases missing %q: %v", want, def.Aliases)
+		}
+	}
+	for i, a := range def.Aliases {
+		if i > 0 && def.Aliases[i-1] >= a {
+			t.Errorf("aliases not sorted: %v", def.Aliases)
+		}
 	}
 	// Healthcheck override: never inherit the image's baked check
 	// (amendment 1).
-	if yves.Healthcheck == nil || strings.Join(yves.Healthcheck.Test, " ") != "CMD curl -fsS http://localhost:80/lab-health" {
-		t.Errorf("app-yves healthcheck = %+v, want explicit lab-health probe", yves.Healthcheck)
+	if app.Healthcheck == nil || strings.Join(app.Healthcheck.Test, " ") != "CMD curl -fsS http://localhost:80/lab-health" {
+		t.Errorf("app healthcheck = %+v, want explicit lab-health probe", app.Healthcheck)
 	}
-	if len(yves.DependsOn) == 0 {
-		t.Errorf("app-yves must depend_on the sidecars")
-	}
-	// backend-api endpoint -> zed app -> APPLICATION=BackendApi.
-	if svcs["app-backend-api-eu"].Environment["APPLICATION"] != "BackendApi" {
-		t.Errorf("backend-api APPLICATION = %q, want BackendApi", svcs["app-backend-api-eu"].Environment["APPLICATION"])
+	if len(app.DependsOn) == 0 {
+		t.Errorf("app must depend_on the sidecars")
 	}
 }
 
@@ -182,16 +213,24 @@ func TestAssetsService_NodeImageProfileBuildCommand(t *testing.T) {
 	if len(svc.Command) != 3 || svc.Command[0] != "sh" || svc.Command[1] != "-c" {
 		t.Fatalf("assets command = %v, want [sh -c <verified entry point>]", svc.Command)
 	}
-	// The verified entry point: npm ci installs devDependencies (incl.
-	// Angular CLI) and runs the suite's own "postinstall" script
-	// (mp:update:paths) automatically; the three build scripts then run in
-	// sequence. No PHP console command is involved (verified against the
-	// suite's package.json).
-	wantCmd := "npm ci && npm run yves && npm run zed && npm run mp:build"
-	if svc.Command[2] != wantCmd {
-		t.Errorf("assets command = %q, want %q", svc.Command[2], wantCmd)
+	// The verified entry point (npm ci → yves → zed → mp:build), wrapped in
+	// the package-lock checksum skip (Phase 2 perf pass): re-runs with an
+	// unchanged lockfile must not pay the full reinstall.
+	if !strings.Contains(svc.Command[2], "npm ci") ||
+		!strings.Contains(svc.Command[2], "npm run yves && npm run zed && npm run mp:build") {
+		t.Errorf("assets command missing install/build steps: %q", svc.Command[2])
 	}
-	if len(svc.Networks) != 1 || svc.Networks[0] != "default" {
+	if !strings.Contains(svc.Command[2], "node_modules/.lab-package-lock.sha256") {
+		t.Errorf("assets command missing the npm-ci skip marker: %q", svc.Command[2])
+	}
+	// The npm download cache persists across one-shot builds in a named
+	// volume — a lockfile bump reinstalls from warm tarballs, not the network.
+	if !strings.Contains(joined, "lab-npm-cache:/root/.npm") {
+		t.Errorf("assets missing the npm cache volume: %v", svc.Volumes)
+	}
+	if len(svc.Networks) != 1 {
+		t.Errorf("assets networks = %v, want [default]", svc.Networks)
+	} else if _, ok := svc.Networks["default"]; !ok {
 		t.Errorf("assets networks = %v, want [default]", svc.Networks)
 	}
 	if svc.Restart != "" {
@@ -242,29 +281,17 @@ func TestAppServices_EnvFileConsumesGeneratedSecrets(t *testing.T) {
 	}
 }
 
-func TestAppServiceNames_SortedAppSlugsOnly(t *testing.T) {
+func TestAppServiceNames_SingleAppService(t *testing.T) {
 	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	names := AppServiceNames(c)
-	if len(names) != 9 {
-		t.Fatalf("got %d app service names, want 9: %v", len(names), names)
+	if len(names) != 1 || names[0] != "app" {
+		t.Fatalf("got %v, want [app] (Phase 2: one app service serves every endpoint)", names)
 	}
-	for i, n := range names {
-		if !strings.HasPrefix(n, "app-") {
-			t.Errorf("name %q does not have app- prefix", n)
-		}
-		if n == "app" {
-			t.Errorf("AppServiceNames must never return the bare slug %q", n)
-		}
-		if i > 0 && names[i-1] >= n {
-			t.Errorf("names not sorted: %v", names)
-		}
-	}
-	// worker (like cli) has no HTTP endpoint to health-wait on and no
-	// SIGUSR1 reload path — it must never leak into the app-service list
-	// Task 6 uses to wait for health.
+	// worker/cli have no HTTP endpoint to health-wait on and no SIGUSR1
+	// reload path — they must never leak into the freshness fan-out list.
 	for _, n := range names {
 		if n == "worker" || n == "cli" {
 			t.Errorf("AppServiceNames must exclude %q", n)
