@@ -23,6 +23,15 @@ versions, `docker pull` resume/caching on runners, and it reuses the proven
 pull-and-run image-reuse path — versus a GitHub Actions artifact, which is a
 flat re-download every run with a size cap.
 
+**Dev-to-dev sharing (Phase 2): `lab snapshot export` / `import`.** One
+machine pays the 10–15 min `snapshot build`; `export` streams the set as
+`<version>.golden.tar.gz` (manifest-first, gzip — the suite demo set is
+~536 MB raw), teammates `import` it into `~/.lab/golden/` in about a minute
+and boot seeded (~20 s) without ever running install+publish. Import refuses
+an already-present version (never overwrites a set a worktree may be seeding
+from) and validates the manifest's format lock; the pinned-engine-image check
+itself still happens at seed time, where a mismatch actually matters.
+
 `ubuntu-latest` runners are ext4, which has no reflink, so the host `cp
 --reflink`/APFS `cp -c` CoW path (`scripts/snapshot/seed-restore.sh`, macOS
 only) must never be used there. CI's `ci-restore.sh` is honest about this: it
