@@ -17,7 +17,6 @@ func TestSprykerEnv_Golden(t *testing.T) {
 	got := SprykerEnv(c)
 	for _, want := range []string{
 		"APPLICATION_ENV=docker.dev",
-		"APPLICATION_STORE=" + c.DefaultStore(), // shared resolution — see amendment 3
 
 		"SPRYKER_DYNAMIC_STORE_MODE=true",
 		"SPRYKER_CURRENT_REGION=EU",
@@ -99,6 +98,11 @@ func TestSprykerEnv_Golden(t *testing.T) {
 	// EnsureAppSecrets below. Assert they are absent so nobody re-adds
 	// non-deterministic content to this golden-tested function by accident.
 	for _, absent := range []string{
+		// The fixture runs dynamic-store mode (SPRYKER_DYNAMIC_STORE_MODE=true),
+		// so APPLICATION_STORE must NOT be emitted — its mere presence flips
+		// framework guards that gate on defined('APPLICATION_STORE') and breaks
+		// DMS store resolution (backoffice-login TypeError). See SprykerEnv.
+		"APPLICATION_STORE",
 		"SPRYKER_ZED_REQUEST_TOKEN",
 		"SPRYKER_CUSTOMER_REMEMBER_ME_SECRET",
 		"SPRYKER_URI_SIGNER_SECRET_KEY",

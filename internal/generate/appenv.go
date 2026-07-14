@@ -101,19 +101,36 @@ func SprykerEnv(c *deploy.Config) string {
 	kvNamespace := string(r.Services.KeyValueStore.Namespace)
 	eps := c.Endpoints()
 
+	// APPLICATION_STORE and dynamic-store mode (DMS) are mutually-exclusive
+	// store-resolution regimes. In DMS the suite resolves the current store
+	// per request/region (keyed by SPRYKER_CURRENT_REGION), and the
+	// APPLICATION_STORE constant must NOT be defined: framework code guards on
+	// `defined('APPLICATION_STORE')` — e.g. Monitoring's ControllerListener
+	// calls the NO-FALLBACK Store::getCurrentStore() only when it is defined.
+	// A DMS request with no resolved current store then returns null and trips
+	// StoreBusinessFactory::getCurrentStore()'s `: string` return type (this
+	// was the backoffice-login TypeError). So APPLICATION_STORE is emitted only
+	// when DMS is OFF; under DMS, SPRYKER_CURRENT_REGION carries store
+	// resolution and APPLICATION_STORE is deliberately absent.
+	dmsRaw := string(c.Image.Environment["SPRYKER_DYNAMIC_STORE_MODE"])
+	dynamicStore := strings.EqualFold(strings.TrimSpace(dmsRaw), "true") || strings.TrimSpace(dmsRaw) == "1"
+
 	lines := [][2]string{
 		{"# Reconciled from the Lab LAB_* contract to Spryker's SPRYKER_*/APPLICATION_* runtime vars.", ""},
 		{"# Grounded in suite config/Shared/config_default.php. Shared across all entry-points + cli.", ""},
 		{"APPLICATION_ENV", c.Environment},
-		{"APPLICATION_STORE", c.DefaultStore()},
-
+	}
+	if !dynamicStore {
+		lines = append(lines, [2]string{"APPLICATION_STORE", c.DefaultStore()})
+	}
+	lines = append(lines, [][2]string{
 		// SPRYKER_DYNAMIC_STORE_MODE is passed through verbatim from the
 		// deploy file's image.environment block (matches the real
 		// deploy.dev.yml, not a Go literal) — config_default.php's own
 		// namespaceKey resolution branches on it (dynamic-store mode keys by
 		// SPRYKER_CURRENT_REGION, not APPLICATION_STORE; confirmed at
 		// config_default.php:458).
-		{"SPRYKER_DYNAMIC_STORE_MODE", string(c.Image.Environment["SPRYKER_DYNAMIC_STORE_MODE"])},
+		{"SPRYKER_DYNAMIC_STORE_MODE", dmsRaw},
 		{"SPRYKER_CURRENT_REGION", region},
 		// The stock install recipe (config/install/docker.yml) interpolates
 		// SPRYKER_REGION into the demo-data import config path
@@ -200,7 +217,7 @@ func SprykerEnv(c *deploy.Config) string {
 		// Dev-only: enables Spryker's debug/dev tooling paths in
 		// config_default-docker.dev.php; harmless for a local stack.
 		{"SPRYKER_DEBUG_ENABLED", "1"},
-	}
+	}...)
 	var b strings.Builder
 	for _, kv := range lines {
 		if kv[1] == "" && strings.HasPrefix(kv[0], "#") {
