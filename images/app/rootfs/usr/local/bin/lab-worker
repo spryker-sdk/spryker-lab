@@ -21,7 +21,7 @@
 # setup error (e.g. a typo in this script) should hit set -e's default exit.
 set -eu
 
-CONSOLE=/app/vendor/bin/console
+CONSOLE=/data/vendor/bin/console
 CRONTAB=/etc/lab/crontab
 
 queue_pid=""

@@ -20,6 +20,14 @@ const AppImage = "spryker-lab/app:local" // canonical (plans/README); amended 20
 // extension-compile build — pulling ~280 MB replaces it.
 const PublishedAppImage = "ghcr.io/spryker-sdk/spryker-lab/app:latest"
 
+// SuiteMountPath is the in-container path the suite checkout is bind-mounted at
+// (and the working dir for the app/cli/worker/assets services). It matches
+// DockerSDK's `/data` so a developer migrating from DockerSDK keeps the same
+// PhpStorm path mapping and CLI muscle memory. Single source of truth: the app
+// image bakes the same path (WORKDIR + lab-worker's CONSOLE), and
+// internal/exec references this constant for its exec working dir.
+const SuiteMountPath = "/data"
+
 // ResolvedAppImage is the app image every app/cli/worker service actually
 // uses: the LAB_APP_IMAGE env override (e.g. a team registry tag, or a pinned
 // PublishedAppImage digest) when set, else the local AppImage tag.
@@ -76,9 +84,9 @@ const npmCacheVolume = "lab-npm-cache"
 // up`/`up --wait` never starts it — only an explicit
 // `docker compose --profile build run --rm assets` (lab assets' own CLI, and
 // lab up's first-boot trigger when the built-asset marker is missing) does.
-// The suite is mounted read-write at /app (unlike the app services' code
-// mount, npm here writes node_modules and the built asset output back into
-// the suite tree) with working_dir /app so AssetsCommand's relative npm
+// The suite is mounted read-write at SuiteMountPath (unlike the app services'
+// code mount, npm here writes node_modules and the built asset output back
+// into the suite tree) with that same working_dir so AssetsCommand's relative npm
 // scripts resolve against the suite's own package.json. It takes no deploy
 // input (unlike AppServices): the builder's shape never varies per
 // worktree, only which suite checkout gets mounted (the same
@@ -92,12 +100,12 @@ func AssetsService() composeService {
 		Image:   NodeImage,
 		Command: []string{"sh", "-c", AssetsCommand},
 		Volumes: []string{
-			"${SUITE_DIR:-../suite}:/app",
+			"${SUITE_DIR:-../suite}:" + SuiteMountPath,
 			// Warm npm cache across builds (see AssetsCommand). The node:24
 			// image runs as root, so npm's cache is /root/.npm.
 			npmCacheVolume + ":/root/.npm",
 		},
-		WorkingDir: "/app",
+		WorkingDir: SuiteMountPath,
 		Networks:   map[string]*serviceNetwork{"default": nil},
 		Profiles:   []string{"build"},
 	}
@@ -156,6 +164,16 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		// the first endpoint's region is THE code bucket.
 		appEnv["SPRYKER_CODE_BUCKET"] = eps[0].Region
 	}
+	// Web Xdebug: the app image entrypoint flips the bundled xdebug extension
+	// from mode=off to mode=debug (start_with_request=yes) when the container
+	// sees LAB_XDEBUG=on. Threaded only into the app service — in Phase 2 the
+	// single app container serves every HTTP entry-point (yves/zed/glue/...),
+	// so this covers all web debugging; console debugging stays on the
+	// per-exec `lab exec --xdebug` trigger path (worker/cli untouched so cron
+	// jobs don't each stall trying to reach an absent debugger).
+	for k, v := range xdebugEnv() {
+		appEnv[k] = v
+	}
 	aliases := make([]string, 0, len(c.Endpoints()))
 	for _, ep := range c.Endpoints() {
 		aliases = append(aliases, serviceSlug(ep.Host))
@@ -164,7 +182,7 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	out["app"] = composeService{
 		Image: ResolvedAppImage(),
 		Volumes: []string{
-			"${SUITE_DIR:-../suite}:/app",
+			"${SUITE_DIR:-../suite}:" + SuiteMountPath,
 			"./caddy/app.Caddyfile:/etc/frankenphp/Caddyfile:ro",
 		},
 		Environment: appEnv,
@@ -203,15 +221,15 @@ func AppServices(c *deploy.Config) map[string]composeService {
 	// spryker-ci, glue, ...) resolve on `lab exec` / `lab console` (smoke
 	// finding, Task 8). Prepend vendor/bin to the AppImage's default PATH;
 	// the tail mirrors the app image's default PATH.
-	cliEnv["PATH"] = "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	cliEnv["PATH"] = SuiteMountPath + "/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	// Console codegen like transfer:generate needs unbounded memory; web
 	// services keep the image's 512M default (smoke finding, Task 8).
 	cliEnv["LAB_PHP_MEMORY_LIMIT"] = "-1"
 	out["cli"] = composeService{
 		Image:       ResolvedAppImage(),
 		Command:     []string{"sleep", "infinity"},
-		Volumes:     []string{"${SUITE_DIR:-../suite}:/app"},
-		WorkingDir:  "/app",
+		Volumes:     []string{"${SUITE_DIR:-../suite}:" + SuiteMountPath},
+		WorkingDir:  SuiteMountPath,
 		Environment: cliEnv,
 		// Same generated-secrets contract as the app services: console
 		// commands run via `lab exec`/`lab console` need the same
@@ -241,7 +259,7 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		// The generated crontab (Task 3, Crontab()/Generate()) is mounted
 		// read-only at the exact path lab-worker's supervisor probes
 		// (/etc/lab/crontab) before starting supercronic in the background.
-		Volumes: []string{"${SUITE_DIR:-../suite}:/app", "./crontab:/etc/lab/crontab:ro"},
+		Volumes: []string{"${SUITE_DIR:-../suite}:" + SuiteMountPath, "./crontab:/etc/lab/crontab:ro"},
 		// Same full SprykerEnv the cli service carries; unlike cli it does not
 		// need the vendor/bin PATH prepend (lab-worker invokes
 		// vendor/bin/console by its full path) or LAB_PHP_MEMORY_LIMIT=-1
@@ -270,6 +288,25 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		Healthcheck: &composeHealth{Test: []string{"NONE"}},
 	}
 	return out
+}
+
+// xdebugEnv returns the LAB_XDEBUG* passthrough for the app service when web
+// Xdebug is asked for via LAB_XDEBUG at generate time (any truthy value), or
+// nil otherwise. The optional client host/port pass through only when set, so
+// the app entrypoint's defaults (host.docker.internal:9003) otherwise stand.
+func xdebugEnv() map[string]string {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("LAB_XDEBUG")))
+	if v == "" || v == "off" || v == "0" || v == "false" {
+		return nil
+	}
+	m := map[string]string{"LAB_XDEBUG": "on"}
+	if h := os.Getenv("LAB_XDEBUG_CLIENT_HOST"); h != "" {
+		m["LAB_XDEBUG_CLIENT_HOST"] = h
+	}
+	if p := os.Getenv("LAB_XDEBUG_CLIENT_PORT"); p != "" {
+		m["LAB_XDEBUG_CLIENT_PORT"] = p
+	}
+	return m
 }
 
 // AppServiceNames returns the compose service names serving HTTP entry-points

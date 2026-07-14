@@ -31,4 +31,4 @@ sed -e "s|__LAB_ENTRYPOINT__|${LAB_ENTRYPOINT}|g" \
     -e "s|__LAB_HTTP_PORT__|${LAB_HTTP_PORT}|g" \
     "$TMPL" > "$OUT"
 
-echo "lab-render-caddyfile: root=/app/public/${LAB_ENTRYPOINT} port=${LAB_HTTP_PORT}" >&2
+echo "lab-render-caddyfile: root=/data/public/${LAB_ENTRYPOINT} port=${LAB_HTTP_PORT}" >&2

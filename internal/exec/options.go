@@ -19,12 +19,19 @@ const (
 	defaultOutDir  = ".lab"
 	defaultEnv     = "docker.dev"
 	testingEnv     = "docker.test"
+	// defaultService is the compose service `exec`/`console`/`cli`/`testing`
+	// target. `--service` overrides it to another app-family service (app,
+	// worker) that shares the /data mount + reconciled SPRYKER_* env. Raw
+	// sidecars (database, broker, ...) don't share that layout, so exec into
+	// them via `docker compose -p <project> exec <svc>` directly.
+	defaultService = "cli"
 )
 
 // Options is the fully-specified request to run one command in the cli
 // service.
 type Options struct {
 	Project     string   // compose project (from `lab up`); Resolve defaults to "lab" as a last resort — the CLI always sets this from stack.ProjectName first
+	Service     string   // target compose service; default "cli" (see defaultService). --service targets another app-family service (app/worker)
 	OutDir      string   // dir holding the generated compose.yml; default ".lab"
 	Bin         string   // the vendor/bin binary, e.g. "console", "codecept"
 	Args        []string // arguments passed through to the binary
@@ -47,6 +54,9 @@ func Resolve(o Options, cfg *deploy.Config) Options {
 	}
 	if o.OutDir == "" {
 		o.OutDir = defaultOutDir
+	}
+	if o.Service == "" {
+		o.Service = defaultService
 	}
 	if o.Env == "" {
 		if o.Testing {

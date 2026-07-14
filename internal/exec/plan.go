@@ -1,6 +1,10 @@
 package exec
 
-import "path/filepath"
+import (
+	"path/filepath"
+
+	"spryker-lab/internal/generate"
+)
 
 // defaultXDebugHost is the docker-internal DNS alias that lets a container
 // reach a debug client (IDE) listening on the host's loopback interface. It
@@ -54,9 +58,13 @@ func Plan(o Options) ExecPlan {
 			"-e", "XDEBUG_CLIENT_HOST="+host,
 		)
 	}
+	service := o.Service
+	if service == "" {
+		service = defaultService
+	}
 	argv = append(argv,
-		"--workdir", "/app", // suite mount (amendment 1)
-		"cli",
+		"--workdir", generate.SuiteMountPath, // suite mount (amendment 1); matches DockerSDK's /data
+		service,
 	)
 	argv = append(argv, o.Bin)
 	argv = append(argv, o.Args...)

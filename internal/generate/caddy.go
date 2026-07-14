@@ -43,7 +43,7 @@ func AppCaddyfile(c *deploy.Config) string {
 		slug := serviceSlug(ep.Host)
 		fmt.Fprintf(&b, "\n\t@%s host %s %s\n", slug, ep.Host, slug)
 		fmt.Fprintf(&b, "\thandle @%s {\n", slug)
-		fmt.Fprintf(&b, "\t\troot * /app/public/%s\n", ep.EntryPoint)
+		fmt.Fprintf(&b, "\t\troot * %s/public/%s\n", SuiteMountPath, ep.EntryPoint)
 		b.WriteString("\t\tphp_server\n")
 		b.WriteString("\t}\n")
 	}

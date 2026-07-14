@@ -78,7 +78,7 @@ func dataVolumesEnabled() bool {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets|snapshot> [--deploy <deploy.dev.yml>] [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|logs|ps|restart|stop|trust|exec|console|cli|testing|jobs|assets|snapshot> [--deploy <deploy.dev.yml>] [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -295,6 +295,84 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 		fmt.Fprintln(stdout, "lab down: stack stopped (shared front-proxy left running)")
+		return 0
+	case "logs":
+		// DockerSDK-parity daily verb: tail the worktree stack's container
+		// logs. Operates on the already-generated compose.yml (no --deploy).
+		fs := flag.NewFlagSet("logs", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		out := fs.String("out", ".lab", "output directory")
+		follow := fs.Bool("f", false, "follow log output (docker compose logs -f)")
+		tail := fs.Int("tail", 0, "trailing lines to show per container (0 = all)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := runCmd("docker", stack.LogsArgs(stack.ProjectName(wd), *out, *follow, *tail, fs.Args())...); err != nil {
+			fmt.Fprintf(stderr, "error: logs: %v\n", err)
+			return 1
+		}
+		return 0
+	case "ps":
+		fs := flag.NewFlagSet("ps", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		out := fs.String("out", ".lab", "output directory")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := runCmd("docker", stack.PsArgs(stack.ProjectName(wd), *out)...); err != nil {
+			fmt.Fprintf(stderr, "error: ps: %v\n", err)
+			return 1
+		}
+		return 0
+	case "restart":
+		fs := flag.NewFlagSet("restart", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		out := fs.String("out", ".lab", "output directory")
+		timeout := fs.Int("timeout", 10, "seconds to wait before force-killing (docker compose restart -t)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := runCmd("docker", stack.RestartArgs(stack.ProjectName(wd), *out, *timeout, fs.Args())...); err != nil {
+			fmt.Fprintf(stderr, "error: restart: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "lab restart: stack restarted")
+		return 0
+	case "stop":
+		// Stop but KEEP containers (unlike `down`, which removes them), so a
+		// later `lab up`/`lab restart` resumes the same containers.
+		fs := flag.NewFlagSet("stop", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		out := fs.String("out", ".lab", "output directory")
+		timeout := fs.Int("timeout", 10, "seconds to wait before force-killing (docker compose stop -t)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := runCmd("docker", stack.StopArgs(stack.ProjectName(wd), *out, *timeout, fs.Args())...); err != nil {
+			fmt.Fprintf(stderr, "error: stop: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "lab stop: stack stopped (containers kept; `lab up`/`lab restart` to resume)")
 		return 0
 	case "trust":
 		fs := flag.NewFlagSet("trust", flag.ContinueOnError)

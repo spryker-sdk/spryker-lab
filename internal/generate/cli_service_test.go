@@ -42,8 +42,8 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	if len(cli.Command) != 2 || cli.Command[0] != "sleep" || cli.Command[1] != "infinity" {
 		t.Errorf("cli.Command = %v, want [sleep infinity]", cli.Command)
 	}
-	if cli.WorkingDir != "/app" {
-		t.Errorf("cli.WorkingDir = %q, want /app (the suite mount — amendment 1)", cli.WorkingDir)
+	if cli.WorkingDir != "/data" {
+		t.Errorf("cli.WorkingDir = %q, want /data (the suite mount — amendment 1)", cli.WorkingDir)
 	}
 	// Env must be the reconciled SPRYKER_* contract (inline map from SprykerEnv or
 	// env/spryker.env) — never app.env, whose LAB_* keys Spryker does not read.
@@ -58,7 +58,7 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	// shell, so the suite's ~45 vendor/bin binaries (console, codecept,
 	// spryker-ci, glue, ...) never resolve unless PATH prepends vendor/bin
 	// (smoke finding, Task 8).
-	wantPath := "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	wantPath := "/data/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	if cli.Environment["PATH"] != wantPath {
 		t.Errorf("cli.Environment[PATH] = %q, want %q", cli.Environment["PATH"], wantPath)
 	}
@@ -68,19 +68,19 @@ func TestCompose_IncludesCliService(t *testing.T) {
 	if cli.Environment["LAB_PHP_MEMORY_LIMIT"] != "-1" {
 		t.Errorf("cli.Environment[LAB_PHP_MEMORY_LIMIT] = %q, want -1 (unlimited for codegen)", cli.Environment["LAB_PHP_MEMORY_LIMIT"])
 	}
-	// Verify suite mount at /app
+	// Verify suite mount at /data
 	if len(cli.Volumes) == 0 {
-		t.Fatal("cli.Volumes is empty, want ${SUITE_DIR:-../suite}:/app")
+		t.Fatal("cli.Volumes is empty, want ${SUITE_DIR:-../suite}:/data")
 	}
 	found := false
 	for _, vol := range cli.Volumes {
-		if vol == "${SUITE_DIR:-../suite}:/app" {
+		if vol == "${SUITE_DIR:-../suite}:/data" {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Errorf("cli.Volumes = %v, want to include ${SUITE_DIR:-../suite}:/app", cli.Volumes)
+		t.Errorf("cli.Volumes = %v, want to include ${SUITE_DIR:-../suite}:/data", cli.Volumes)
 	}
 	// Verify depends_on the datastores
 	expectedDeps := map[string]bool{

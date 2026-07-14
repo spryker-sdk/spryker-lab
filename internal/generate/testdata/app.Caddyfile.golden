@@ -12,55 +12,55 @@
 
 	@app-backend-api-eu host backend-api.eu.spryker.local app-backend-api-eu
 	handle @app-backend-api-eu {
-		root * /app/public/BackendApi
+		root * /data/public/BackendApi
 		php_server
 	}
 
 	@app-backend-gateway-eu host backend-gateway.eu.spryker.local app-backend-gateway-eu
 	handle @app-backend-gateway-eu {
-		root * /app/public/BackendGateway
+		root * /data/public/BackendGateway
 		php_server
 	}
 
 	@app-backoffice-eu host backoffice.eu.spryker.local app-backoffice-eu
 	handle @app-backoffice-eu {
-		root * /app/public/Backoffice
+		root * /data/public/Backoffice
 		php_server
 	}
 
 	@app-date-time-configurator-example host date-time-configurator-example.spryker.local app-date-time-configurator-example
 	handle @app-date-time-configurator-example {
-		root * /app/public/Configurator
+		root * /data/public/Configurator
 		php_server
 	}
 
 	@app-glue-backend-eu host glue-backend.eu.spryker.local app-glue-backend-eu
 	handle @app-glue-backend-eu {
-		root * /app/public/GlueBackend
+		root * /data/public/GlueBackend
 		php_server
 	}
 
 	@app-glue-storefront-eu host glue-storefront.eu.spryker.local app-glue-storefront-eu
 	handle @app-glue-storefront-eu {
-		root * /app/public/GlueStorefront
+		root * /data/public/GlueStorefront
 		php_server
 	}
 
 	@app-glue-eu host glue.eu.spryker.local app-glue-eu
 	handle @app-glue-eu {
-		root * /app/public/Glue
+		root * /data/public/Glue
 		php_server
 	}
 
 	@app-mp-eu host mp.eu.spryker.local app-mp-eu
 	handle @app-mp-eu {
-		root * /app/public/MerchantPortal
+		root * /data/public/MerchantPortal
 		php_server
 	}
 
 	@app-yves-eu host yves.eu.spryker.local app-yves-eu
 	handle @app-yves-eu {
-		root * /app/public/Yves
+		root * /data/public/Yves
 		php_server
 	}
 }

@@ -17,12 +17,30 @@ func TestPlan_NonInteractive_HasDashTAndStoreEnv(t *testing.T) {
 		"-T",
 		"-e", "APPLICATION_ENV=docker.dev",
 		"-e", "APPLICATION_STORE=DE",
-		"--workdir", "/app", // suite mount (amendment 1)
+		"--workdir", "/data", // suite mount (amendment 1)
 		"cli",
 		"console", "cache:empty-all",
 	}
 	if !reflect.DeepEqual(p.Argv, want) {
 		t.Errorf("Argv mismatch\n got: %v\nwant: %v", p.Argv, want)
+	}
+}
+
+// TestPlan_Service_TargetsNamedService proves --service (Options.Service)
+// swaps the exec target from the default "cli" to another app-family service,
+// keeping the shared /data workdir + APPLICATION_* env.
+func TestPlan_Service_TargetsNamedService(t *testing.T) {
+	p := Plan(Options{
+		Project: "lab", OutDir: ".lab", Service: "app",
+		Bin: "console", Args: []string{"queue:worker:start"},
+		Env: "docker.dev", Store: "DE",
+	})
+	joined := strings.Join(p.Argv, " ")
+	if !strings.Contains(joined, "--workdir /data app console queue:worker:start") {
+		t.Errorf("expected exec target 'app', got: %v", p.Argv)
+	}
+	if strings.Contains(joined, " cli ") {
+		t.Errorf("must not target cli when --service app given: %v", p.Argv)
 	}
 }
 
@@ -74,7 +92,7 @@ func TestPlan_XDebug_InjectsDefaultHost(t *testing.T) {
 		"-e", "XDEBUG_MODE=debug",
 		"-e", "XDEBUG_TRIGGER=1",
 		"-e", "XDEBUG_CLIENT_HOST=host.docker.internal",
-		"--workdir", "/app",
+		"--workdir", "/data",
 		"cli",
 		"console", "cache:empty-all",
 	}

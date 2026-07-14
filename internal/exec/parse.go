@@ -108,6 +108,14 @@ func parseSharedFlag(kind Kind, o *Options, a string, args []string, i *int) (bo
 			return false, err
 		}
 		o.Project = v
+	case "--service":
+		// Target another app-family service (app/worker) that shares cli's
+		// /data mount + reconciled SPRYKER_* env; default is "cli".
+		v, err := valueOf(a)
+		if err != nil {
+			return false, err
+		}
+		o.Service = v
 	case "--out":
 		v, err := valueOf(a)
 		if err != nil {

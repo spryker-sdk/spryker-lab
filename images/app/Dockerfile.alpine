@@ -1,7 +1,7 @@
 # Spryker Lab application image — lean Alpine FrankenPHP serving Spryker front
 # controllers (public/<App>/index.php) via Caddy php_server.
 #
-# Spryker CODE IS NOT BAKED IN. The suite is bind-mounted read-only at /app at
+# Spryker CODE IS NOT BAKED IN. The suite is bind-mounted read-only at /data at
 # run time (see the compose/run wiring). This image carries only the runtime:
 # the FrankenPHP/Caddy binary plus the authoritative PHP extension set.
 FROM dunglas/frankenphp:1-php8.4-alpine
@@ -62,8 +62,9 @@ COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 # the ext-compile layers so it never invalidates that (~20 min) cache.
 RUN apk add --no-cache procps-ng
 
-# Front controllers live under /app/public/<App>; the code mount provides them.
-WORKDIR /app
+# Front controllers live under /data/public/<App>; the code mount provides them.
+# /data matches DockerSDK's mount path (kept in sync with generate.SuiteMountPath).
+WORKDIR /data
 
 # Baked-in rootfs: entrypoint + default (off) Xdebug ini + lab-worker (Task 2's
 # queue-worker/supercronic supervisor, images/app/rootfs/usr/local/bin/lab-worker).

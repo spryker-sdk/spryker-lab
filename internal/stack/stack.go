@@ -110,6 +110,43 @@ func PsQArgs(project, outDir string) []string {
 	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "ps", "-q"}
 }
 
+// LogsArgs tails the worktree stack's container logs (`docker compose logs`),
+// the lab equivalent of `docker/sdk logs`. follow adds -f; tail>0 limits the
+// trailing lines per container; optional services narrow the output.
+func LogsArgs(project, outDir string, follow bool, tail int, services []string) []string {
+	args := []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "logs"}
+	if follow {
+		args = append(args, "-f")
+	}
+	if tail > 0 {
+		args = append(args, "--tail", strconv.Itoa(tail))
+	}
+	return append(args, services...)
+}
+
+// PsArgs shows the worktree stack's container status (`docker compose ps`) —
+// the human-facing counterpart to PsQArgs (which prints only IDs for the
+// seed guard).
+func PsArgs(project, outDir string) []string {
+	return []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "ps"}
+}
+
+// RestartArgs restarts the worktree stack's services in place — no
+// re-generate, no recreate (`docker compose restart -t <n>`). Optional
+// services narrow it to a subset.
+func RestartArgs(project, outDir string, timeoutSeconds int, services []string) []string {
+	args := []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "restart", "-t", strconv.Itoa(timeoutSeconds)}
+	return append(args, services...)
+}
+
+// StopArgs stops the worktree stack's containers WITHOUT removing them
+// (`docker compose stop -t <n>`), so a later `lab up`/`lab restart` brings the
+// same containers back. Optional services narrow it to a subset.
+func StopArgs(project, outDir string, timeoutSeconds int, services []string) []string {
+	args := []string{"compose", "-p", project, "-f", filepath.Join(outDir, "compose.yml"), "stop", "-t", strconv.Itoa(timeoutSeconds)}
+	return append(args, services...)
+}
+
 // NetworkCreateArgs creates the external SharedNetwork. `lab up` runs this
 // before any compose up (amendment 2); it is idempotent by design — a
 // "network already exists" failure from a concurrent or prior `lab up` is

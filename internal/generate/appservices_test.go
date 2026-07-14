@@ -27,12 +27,12 @@ func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 	if len(cli.Command) == 0 || cli.Command[len(cli.Command)-1] != "infinity" {
 		t.Errorf("cli command = %v, want sleep infinity", cli.Command)
 	}
-	if cli.WorkingDir != "/app" {
-		t.Errorf("cli working_dir = %q, want /app", cli.WorkingDir)
+	if cli.WorkingDir != "/data" {
+		t.Errorf("cli working_dir = %q, want /data", cli.WorkingDir)
 	}
 	joinedCliVolumes := strings.Join(cli.Volumes, "\n")
-	if !strings.Contains(joinedCliVolumes, ":/app") {
-		t.Errorf("cli missing suite mount at /app: %v", cli.Volumes)
+	if !strings.Contains(joinedCliVolumes, ":/data") {
+		t.Errorf("cli missing suite mount at /data: %v", cli.Volumes)
 	}
 	if strings.Contains(joinedCliVolumes, ".:/data") {
 		t.Errorf("cli must never mount .:/data: %v", cli.Volumes)
@@ -53,7 +53,7 @@ func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 	// shell — without a PATH override, none of the suite's vendor/bin
 	// binaries (console, codecept, spryker-ci, ...) resolve (smoke finding,
 	// Task 8).
-	wantCliPath := "/app/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	wantCliPath := "/data/vendor/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	if cli.Environment["PATH"] != wantCliPath {
 		t.Errorf("cli PATH = %q, want %q", cli.Environment["PATH"], wantCliPath)
 	}
@@ -74,8 +74,8 @@ func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 		t.Errorf("worker command = %v, want [lab-worker]", worker.Command)
 	}
 	joinedWorkerVolumes := strings.Join(worker.Volumes, "\n")
-	if !strings.Contains(joinedWorkerVolumes, ":/app") {
-		t.Errorf("worker missing suite mount at /app: %v", worker.Volumes)
+	if !strings.Contains(joinedWorkerVolumes, ":/data") {
+		t.Errorf("worker missing suite mount at /data: %v", worker.Volumes)
 	}
 	// The generated crontab (Task 3) must be mounted read-only at the exact
 	// path lab-worker's supervisor probes before starting supercronic.
@@ -186,7 +186,7 @@ func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 // TestAssetsService_NodeImageProfileBuildCommand pins Task 4's one-shot
 // frontend builder: a stock node:24 (no custom image), gated behind the
 // "build" compose profile so `docker compose up`/`up --wait` never starts it,
-// the suite mounted read-write at /app (npm writes node_modules + the built
+// the suite mounted read-write at /data (npm writes node_modules + the built
 // asset output back into the tree), and the verified pure-npm entry point
 // confirmed against the suite's actual package.json scripts.
 func TestAssetsService_NodeImageProfileBuildCommand(t *testing.T) {
@@ -200,14 +200,14 @@ func TestAssetsService_NodeImageProfileBuildCommand(t *testing.T) {
 	if len(svc.Profiles) != 1 || svc.Profiles[0] != "build" {
 		t.Errorf("assets profiles = %v, want [build]", svc.Profiles)
 	}
-	if svc.WorkingDir != "/app" {
-		t.Errorf("assets working_dir = %q, want /app", svc.WorkingDir)
+	if svc.WorkingDir != "/data" {
+		t.Errorf("assets working_dir = %q, want /data", svc.WorkingDir)
 	}
 	joined := strings.Join(svc.Volumes, "\n")
-	if !strings.Contains(joined, ":/app") {
-		t.Errorf("assets missing suite mount at /app: %v", svc.Volumes)
+	if !strings.Contains(joined, ":/data") {
+		t.Errorf("assets missing suite mount at /data: %v", svc.Volumes)
 	}
-	if strings.Contains(joined, ":/app:ro") {
+	if strings.Contains(joined, ":/data:ro") {
 		t.Errorf("assets suite mount must be read-write (npm writes node_modules + built output), got %v", svc.Volumes)
 	}
 	if len(svc.Command) != 3 || svc.Command[0] != "sh" || svc.Command[1] != "-c" {
@@ -278,6 +278,42 @@ func TestAppServices_EnvFileConsumesGeneratedSecrets(t *testing.T) {
 		if len(svc.EnvFile) != 0 {
 			t.Errorf("sidecar %q env_file = %v, want none", name, svc.EnvFile)
 		}
+	}
+}
+
+// TestAppServices_XdebugPassthrough proves LAB_XDEBUG at generate time is
+// threaded into the app service env (so the app image entrypoint flips xdebug
+// to mode=debug), with optional client host/port overrides, and that
+// worker/cli are deliberately left out of the web-debug path.
+func TestAppServices_XdebugPassthrough(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	// Default (unset): no LAB_XDEBUG anywhere.
+	t.Setenv("LAB_XDEBUG", "")
+	if _, ok := AppServices(c)["app"].Environment["LAB_XDEBUG"]; ok {
+		t.Errorf("app env has LAB_XDEBUG when unset")
+	}
+
+	// Enabled with overrides.
+	t.Setenv("LAB_XDEBUG", "on")
+	t.Setenv("LAB_XDEBUG_CLIENT_HOST", "192.168.1.5")
+	t.Setenv("LAB_XDEBUG_CLIENT_PORT", "9009")
+	svcs := AppServices(c)
+	app := svcs["app"].Environment
+	if app["LAB_XDEBUG"] != "on" {
+		t.Errorf("app LAB_XDEBUG = %q, want on", app["LAB_XDEBUG"])
+	}
+	if app["LAB_XDEBUG_CLIENT_HOST"] != "192.168.1.5" || app["LAB_XDEBUG_CLIENT_PORT"] != "9009" {
+		t.Errorf("app xdebug client host/port = %q/%q, want overrides", app["LAB_XDEBUG_CLIENT_HOST"], app["LAB_XDEBUG_CLIENT_PORT"])
+	}
+	if _, ok := svcs["worker"].Environment["LAB_XDEBUG"]; ok {
+		t.Errorf("worker env unexpectedly has LAB_XDEBUG (web-debug path is app-only)")
+	}
+	if _, ok := svcs["cli"].Environment["LAB_XDEBUG"]; ok {
+		t.Errorf("cli env unexpectedly has LAB_XDEBUG (console debug uses lab exec --xdebug)")
 	}
 }
 

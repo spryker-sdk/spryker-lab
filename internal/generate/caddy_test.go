@@ -84,7 +84,7 @@ func TestAppCaddyfile_Golden(t *testing.T) {
 		// The /lab-health static route MUST come first and MUST NOT depend on
 		// PHP/datastores: the compose healthcheck curls this path, and the
 		// front-controller handles below answer 500 before the stack is
-		// seeded. Body is baked into the app image at /app-health/lab-health.
+		// seeded. Body is baked into the app image at /data-health/lab-health.
 		"handle /lab-health {",
 		"root * /app-health",
 		"header Content-Type text/plain",
@@ -94,17 +94,17 @@ func TestAppCaddyfile_Golden(t *testing.T) {
 		// SPRYKER_ZED_HOST etc. dial the alias, so Host is the alias).
 		"@app-yves-eu host yves.eu.spryker.local app-yves-eu",
 		"handle @app-yves-eu {",
-		"root * /app/public/Yves",
+		"root * /data/public/Yves",
 		"@app-backend-gateway-eu host backend-gateway.eu.spryker.local app-backend-gateway-eu",
-		"root * /app/public/BackendGateway",
-		"root * /app/public/Backoffice",
+		"root * /data/public/BackendGateway",
+		"root * /data/public/Backoffice",
 		"php_server",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("AppCaddyfile missing %q\n%s", want, got)
 		}
 	}
-	if strings.Index(got, "handle /lab-health") > strings.Index(got, "root * /app/public/Yves") {
+	if strings.Index(got, "handle /lab-health") > strings.Index(got, "root * /data/public/Yves") {
 		t.Errorf("lab-health handle must come before the front-controller handles:\n%s", got)
 	}
 	// 9 endpoints -> 9 php_server handles in ONE server block.

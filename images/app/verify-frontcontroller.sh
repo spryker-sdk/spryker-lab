@@ -11,7 +11,7 @@ PORT=8091
 
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" -p "${PORT}:80" \
-  -v "${SUITE}:/app:ro" \
+  -v "${SUITE}:/data:ro" \
   -e APPLICATION_ENV=docker.dev \
   -e APPLICATION_STORE=DE \
   -e APPLICATION_CODE_BUCKET=DE \
