@@ -2,6 +2,12 @@
 # machine ever pays the ~20-min extension-compile `docker build` — `lab up`
 # pulls ghcr.io/spryker-sdk/spryker-lab/app:latest (~280 MB) and retags it as
 # spryker-lab/app:local when neither is present (cmd/lab ensureAppImage).
+#
+# Each architecture builds NATIVELY in parallel (ubuntu-latest for amd64,
+# GitHub's free-for-public-repos ubuntu-24.04-arm for arm64) and pushes by
+# digest; a final job merges the two digests into one multi-arch manifest.
+# The previous single-job QEMU approach emulated the whole arm64 half —
+# the gRPC extension compile alone ran for hours under emulation.
 name: app-image
 
 on:
@@ -16,15 +22,28 @@ permissions:
   contents: read
   packages: write
 
+env:
+  IMAGE: ghcr.io/spryker-sdk/spryker-lab/app
+
 jobs:
-  build-push:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      # arm64 is a first-class target: the primary dev machines are Apple
-      # Silicon; CI runners are amd64. QEMU covers the non-native half.
-      - uses: docker/setup-qemu-action@v3
+      - name: Sanitize platform for artifact/cache names
+        run: echo "PLATFORM_PAIR=$(echo '${{ matrix.platform }}' | tr '/' '-')" >> "$GITHUB_ENV"
+
+      # Native per-arch builds — no QEMU anywhere.
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -34,15 +53,62 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: images/app
           file: images/app/Dockerfile.alpine
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/spryker-sdk/spryker-lab/app:latest
-            ghcr.io/spryker-sdk/spryker-lab/app:sha-${{ github.sha }}
+          platforms: ${{ matrix.platform }}
+          # Push by digest only; the merge job below assembles the manifest
+          # and owns the human-facing tags.
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           # The extension-compile layers are exactly what makes the local
           # build 20 minutes; GHA layer cache makes rebuilds incremental.
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Per-platform scope so the two matrix legs never evict each other.
+          cache-from: type=gha,scope=app-${{ env.PLATFORM_PAIR }}
+          cache-to: type=gha,mode=max,scope=app-${{ env.PLATFORM_PAIR }}
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch manifest (latest + sha tags)
+        working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create \
+            -t "$IMAGE:latest" \
+            -t "$IMAGE:sha-${{ github.sha }}" \
+            $(printf "$IMAGE@sha256:%s " *)
+
+      - name: Verify both platforms resolve
+        run: |
+          docker buildx imagetools inspect "$IMAGE:latest"
+          docker buildx imagetools inspect "$IMAGE:latest" | grep -q "linux/amd64"
+          docker buildx imagetools inspect "$IMAGE:latest" | grep -q "linux/arm64"
