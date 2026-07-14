@@ -82,6 +82,29 @@ func TestParseArgs_SharedFlags(t *testing.T) {
 	}
 }
 
+// --- CI gap #4: --command-timeout bounds the child's wall clock ---
+
+func TestParseArgs_CommandTimeoutFlag(t *testing.T) {
+	o, err := ParseArgs(KindExec, []string{"--command-timeout", "300", "--", "install", "-r", "docker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.CommandTimeout != 300 {
+		t.Errorf("CommandTimeout = %d, want 300", o.CommandTimeout)
+	}
+	if o.Bin != "install" || !reflect.DeepEqual(o.Args, []string{"-r", "docker"}) {
+		t.Errorf("Bin/Args = %q/%v", o.Bin, o.Args)
+	}
+}
+
+func TestParseArgs_CommandTimeout_RejectsNonPositive(t *testing.T) {
+	for _, v := range []string{"0", "-5", "abc"} {
+		if _, err := ParseArgs(KindExec, []string{"--command-timeout", v, "--", "console", "x"}); err == nil {
+			t.Errorf("expected error for --command-timeout %s", v)
+		}
+	}
+}
+
 // --- Amendment 7: per-exec Xdebug must be reachable from the parser ---
 
 func TestParseArgs_Exec_XDebugFlag(t *testing.T) {

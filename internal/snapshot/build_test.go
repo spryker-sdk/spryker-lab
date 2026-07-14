@@ -40,13 +40,13 @@ func TestWriteManifest_ValidatesDigest(t *testing.T) {
 	}
 	// Floating tag must be rejected by the validate-on-write.
 	badImages := map[string]string{"db": "mariadb:11.8", "session": "x@sha256:a", "key_value_store": "x@sha256:a", "os": "x@sha256:a"}
-	if err := WriteManifest(l, "v1", "mariadb", "abc", badImages, Metrics{}); err == nil {
+	if err := WriteManifest(l, "v1", "mariadb", "abc", "/data", badImages, Metrics{}); err == nil {
 		t.Fatal("expected WriteManifest to reject a non-digest image")
 	}
 	// Good images write and re-parse.
 	d := "@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	good := map[string]string{"db": "mariadb" + d, "session": "v" + d, "key_value_store": "v" + d, "os": "o" + d}
-	if err := WriteManifest(l, "v1", "mariadb", "abc", good, Metrics{TotalSizeBytes: 42}); err != nil {
+	if err := WriteManifest(l, "v1", "mariadb", "abc", "/data", good, Metrics{TotalSizeBytes: 42}); err != nil {
 		t.Fatalf("WriteManifest: %v", err)
 	}
 	b, err := os.ReadFile(l.ManifestPath("v1"))

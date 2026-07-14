@@ -78,7 +78,7 @@ func dataVolumesEnabled() bool {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|logs|ps|restart|stop|trust|exec|console|cli|testing|jobs|assets|snapshot> [--deploy <deploy.dev.yml>] [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|logs|ps|restart|stop|pull|trust|exec|console|cli|testing|jobs|assets|snapshot> [--deploy <deploy.dev.yml>] [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
@@ -374,6 +374,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, "lab stop: stack stopped (containers kept; `lab up`/`lab restart` to resume)")
 		return 0
+	case "pull":
+		// CI gap #1: image warm-up for clean machines/runners — see runPull.
+		fs := flag.NewFlagSet("pull", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (default: $SUITE_DIR/deploy.dev.yml)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *deployPath == "" {
+			*deployPath = defaultDeployPath()
+		}
+		cfg, err := deploy.Parse(*deployPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		return runPull(cfg, stdout, stderr)
 	case "trust":
 		fs := flag.NewFlagSet("trust", flag.ContinueOnError)
 		fs.SetOutput(stderr)
@@ -511,7 +528,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	default:
-		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'trust', 'exec', 'console', 'cli', 'testing', 'jobs', 'assets' or 'snapshot'\n", args[0])
+		fmt.Fprintf(stderr, "usage: unknown command %q; expected 'generate', 'up', 'down', 'pull', 'trust', 'exec', 'console', 'cli', 'testing', 'jobs', 'assets' or 'snapshot'\n", args[0])
 		return 2
 	}
 }
@@ -526,11 +543,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 // user meant for the target binary) is passed through untouched.
 //
 // deployValueFlags names ParseArgs' own shared flags that consume the
-// following token as a value (--store/--env/-e/--project/--out), so this
-// scan can skip over their values without mistaking one for the start of the
-// command. Boolean shared flags (-i/--interactive/--xdebug) need no entry
-// here since they never shift a following token.
-var deployValueFlags = map[string]bool{"--store": true, "--env": true, "-e": true, "--project": true, "--out": true}
+// following token as a value (--store/--env/-e/--project/--out/--service/
+// --command-timeout), so this scan can skip over their values without
+// mistaking one for the start of the command. Boolean shared flags
+// (-i/--interactive/--xdebug) need no entry here since they never shift a
+// following token.
+var deployValueFlags = map[string]bool{"--store": true, "--env": true, "-e": true, "--project": true, "--out": true, "--service": true, "--command-timeout": true}
 
 func extractDeployFlag(args []string) (deployPath string, rest []string, err error) {
 	rest = make([]string, 0, len(args))
@@ -686,7 +704,7 @@ func runSnapshotBuild(version, suite, out string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	if err := snapshot.WriteManifest(l, v, engine, suiteSHA, images, metrics); err != nil {
+	if err := snapshot.WriteManifest(l, v, engine, suiteSHA, generate.SuiteMountPath, images, metrics); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}

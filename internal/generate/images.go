@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"spryker-lab/internal/deploy"
 )
 
 // Pinned sidecar images (Phase-0 decisions). Broker uses RabbitMQ-with-
@@ -90,6 +92,30 @@ func parseDigestInspectOutput(ref, out string, warn io.Writer) (string, error) {
 	}
 	fmt.Fprintf(warn, "warning: image %s has no registry digest (never pushed); emitting unpinned local tag\n", ref)
 	return ref, nil
+}
+
+// RequiredImages lists every registry image the generated stack for cfg will
+// reference — the datastore/broker/mail sidecars, the front proxy, and the
+// assets builder — deduped, in emission order. The app image is deliberately
+// NOT included: it is locally built or pulled+retagged by cmd/lab's
+// ensureAppImage, not a plain registry tag. `lab pull` warms these so
+// ResolveImageDigest never hits its missing-local-tag error on a clean
+// machine or CI runner (CI gap #1).
+func RequiredImages(cfg *deploy.Config) ([]string, error) {
+	db, err := DatabaseImage(cfg.Services.Database.Engine, cfg.Services.Database.Version)
+	if err != nil {
+		return nil, err
+	}
+	all := []string{db, BrokerImage, SessionImage, KeyValueStoreImage, SearchImage, MailImage, ProxyImage, NodeImage}
+	seen := make(map[string]bool, len(all))
+	out := make([]string, 0, len(all))
+	for _, img := range all {
+		if !seen[img] {
+			seen[img] = true
+			out = append(out, img)
+		}
+	}
+	return out, nil
 }
 
 // DatabaseImage maps the deploy file's database engine/version to a pinned image.

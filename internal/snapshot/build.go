@@ -50,14 +50,17 @@ func atoi64(s string) int64 {
 }
 
 // WriteManifest validates and writes manifest.json into the golden set dir.
-func WriteManifest(l Layout, version, engine, suiteSHA string, images map[string]string, m Metrics) error {
+// appMountPath is the in-container suite mount the golden was built at
+// (generate.SuiteMountPath) — part of the format-lock, see Manifest.
+func WriteManifest(l Layout, version, engine, suiteSHA, appMountPath string, images map[string]string, m Metrics) error {
 	man := Manifest{
-		Version:  version,
-		Engine:   engine,
-		SuiteSHA: suiteSHA,
-		BuiltAt:  time.Now().UTC().Format(time.RFC3339),
-		Images:   images,
-		Metrics:  m,
+		Version:      version,
+		Engine:       engine,
+		SuiteSHA:     suiteSHA,
+		BuiltAt:      time.Now().UTC().Format(time.RFC3339),
+		AppMountPath: appMountPath,
+		Images:       images,
+		Metrics:      m,
 	}
 	if err := man.Validate(); err != nil {
 		return err

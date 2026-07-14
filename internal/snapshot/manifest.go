@@ -21,15 +21,23 @@ type Metrics struct {
 }
 
 // Manifest describes one versioned golden set: what produced it, which exact
-// engine builds it is format-locked to (digest-pinned images), and the measured
-// build/restore metrics.
+// engine builds it is format-locked to (digest-pinned images), the in-container
+// suite mount path its baked cache paths assume, and the measured build/restore
+// metrics.
 type Manifest struct {
-	Version  string            `json:"version"`
-	Engine   string            `json:"engine"`
-	SuiteSHA string            `json:"suite_sha"`
-	BuiltAt  string            `json:"built_at"`
-	Images   map[string]string `json:"images"`
-	Metrics  Metrics           `json:"metrics"`
+	Version  string `json:"version"`
+	Engine   string `json:"engine"`
+	SuiteSHA string `json:"suite_sha"`
+	BuiltAt  string `json:"built_at"`
+	// AppMountPath is the in-container suite mount path the golden was built
+	// at (generate.SuiteMountPath at build time). It is part of the
+	// format-lock: Spryker bakes absolute suite paths into data/cache/**
+	// during install, so a golden booted at a different mount 500s at runtime
+	// (the 2026-07 /app→/data cutover). Older manifests without this field
+	// fail Validate — by design; they predate the cutover and are invalid.
+	AppMountPath string            `json:"app_mount_path"`
+	Images       map[string]string `json:"images"`
+	Metrics      Metrics           `json:"metrics"`
 }
 
 // Marshal emits deterministic, sorted-key JSON with a trailing newline so a
@@ -54,11 +62,15 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	return &m, nil
 }
 
-// Validate enforces the format-lock invariants: identity fields present, all
-// four physical stores have an image, and every image is digest-pinned.
+// Validate enforces the format-lock invariants: identity fields present, the
+// app mount path recorded, all four physical stores have an image, and every
+// image is digest-pinned.
 func (m Manifest) Validate() error {
 	if m.Version == "" || m.Engine == "" || m.SuiteSHA == "" {
 		return fmt.Errorf("manifest missing version/engine/suite_sha")
+	}
+	if m.AppMountPath == "" {
+		return fmt.Errorf("manifest missing app_mount_path (golden predates the suite-mount format-lock; absolute suite paths are baked into its data caches — rebuild the golden set)")
 	}
 	for _, s := range DataStores {
 		img, ok := m.Images[s]

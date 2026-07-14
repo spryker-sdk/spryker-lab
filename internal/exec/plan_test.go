@@ -26,6 +26,36 @@ func TestPlan_NonInteractive_HasDashTAndStoreEnv(t *testing.T) {
 	}
 }
 
+// TestPlan_CommandTimeout_WrapsChildInTimeout proves a positive
+// CommandTimeout prefixes the in-container command with `timeout <secs>` —
+// in-container enforcement, because killing the docker-compose-exec CLIENT
+// would leave the container-side process running. Plain `timeout SECS CMD`
+// is the syntax both busybox (alpine app image) and GNU coreutils accept.
+func TestPlan_CommandTimeout_WrapsChildInTimeout(t *testing.T) {
+	p := Plan(Options{
+		Project: "lab", OutDir: ".lab",
+		Bin: "console", Args: []string{"queue:worker:start"},
+		Env: "docker.dev", Store: "DE", CommandTimeout: 2000,
+	})
+	joined := strings.Join(p.Argv, " ")
+	if !strings.Contains(joined, "cli timeout 2000 console queue:worker:start") {
+		t.Errorf("expected `timeout 2000` to wrap the child, got: %v", p.Argv)
+	}
+}
+
+func TestPlan_NoCommandTimeout_NoTimeoutToken(t *testing.T) {
+	p := Plan(Options{
+		Project: "lab", OutDir: ".lab",
+		Bin: "console", Args: []string{"cache:empty-all"},
+		Env: "docker.dev", Store: "DE",
+	})
+	for _, a := range p.Argv {
+		if a == "timeout" {
+			t.Fatalf("timeout token must not appear without CommandTimeout: %v", p.Argv)
+		}
+	}
+}
+
 // TestPlan_Service_TargetsNamedService proves --service (Options.Service)
 // swaps the exec target from the default "cli" to another app-family service,
 // keeping the shared /data workdir + APPLICATION_* env.

@@ -41,6 +41,12 @@ type Options struct {
 	Testing     bool     // testing-store context (fixtures/acceptance)
 	XDebug      bool     // per-exec debugging (lab exec --xdebug); never restarts the web services
 	XDebugHost  string   // XDEBUG_CLIENT_HOST override; default "host.docker.internal" (see Plan)
+	// CommandTimeout bounds the in-container command's wall clock in seconds
+	// (0 = unbounded). Enforced INSIDE the container via `timeout <secs>`
+	// (busybox + GNU compatible) so the container-side process is actually
+	// killed — killing only the docker-compose-exec client would orphan it.
+	// CI's replacement for the DockerSDK recipes' per-command `timeout:` keys.
+	CommandTimeout int
 }
 
 // Resolve fills in defaults that were left unset. Explicit values always

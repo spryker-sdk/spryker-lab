@@ -4,11 +4,11 @@ name: golden-smoke
 # This is DATASTORES-ONLY: it restores the four physical data dirs and boots
 # only the database/session/key_value_store/search containers directly against
 # them, then asserts real, complete data landed. It deliberately does NOT boot
-# the application tier — that needs a suite checkout + app image and a
-# LAB_DATA_DIR-bound `lab up --profile ci` path that does not exist yet in
-# Phase 1. The full-stack CI lane is the Phase-3 deliverable; this workflow
-# only proves the golden-set restore mechanism (budget-gated full copy, format
-# lock, real+complete data) end to end.
+# the application tier — full-stack-smoke.yml is the lane that does (a plain
+# `lab up` bound to the restored LAB_DATA_DIR; no special --profile needed).
+# This workflow only proves the golden-set restore mechanism (budget-gated
+# full copy, format lock, real+complete data) end to end, fast and without a
+# suite checkout.
 
 on:
   workflow_dispatch:
@@ -30,6 +30,29 @@ on:
         default: "eu-docker"
       restore_budget_seconds:
         description: "Fail the restore if the full copy exceeds this many seconds"
+        required: false
+        default: "120"
+  # Callable as a validation gate — golden-build.yml runs this against every
+  # freshly baked+pushed image before the golden is considered publishable.
+  workflow_call:
+    inputs:
+      image_ref:
+        type: string
+        required: true
+      db_user:
+        type: string
+        required: false
+        default: "spryker"
+      db_password:
+        type: string
+        required: false
+        default: "secret"
+      db_name:
+        type: string
+        required: false
+        default: "eu-docker"
+      restore_budget_seconds:
+        type: string
         required: false
         default: "120"
 
