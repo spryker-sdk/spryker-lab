@@ -12,7 +12,13 @@ if [ "$(uname)" = "Linux" ]; then
   sudo -n sysctl -w vm.max_map_count=262144 || echo "WARN: could not raise vm.max_map_count" >&2
 fi
 
-docker pull "$IMAGE_REF"
+# Pull only when the ref isn't already in the local daemon: the suite's
+# golden-build workflow restores from the JUST-BAKED local image to validate
+# it BEFORE pushing — an unvalidated golden must never reach the registry.
+# (The pull sits outside the t0..t1 restore budget either way.)
+if ! docker image inspect "$IMAGE_REF" >/dev/null 2>&1; then
+  docker pull "$IMAGE_REF"
+fi
 cid="$(docker create "$IMAGE_REF")"
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 mkdir -p "$DATA_DIR"

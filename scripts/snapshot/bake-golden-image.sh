@@ -24,5 +24,11 @@ COPY manifest.json   /golden/manifest.json
 EOF
 
 docker build -t "$IMAGE_REF" -f "$build/Dockerfile" "$GOLDEN_DIR"
-docker push "$IMAGE_REF"
+# BAKE_PUSH=0 bakes the local tag only — the suite's golden-build workflow
+# restore-validates the image FIRST and pushes it itself; an unvalidated
+# golden must never reach the registry. Default (1) keeps push-on-bake for
+# manual/host use.
+if [ "${BAKE_PUSH:-1}" = 1 ]; then
+  docker push "$IMAGE_REF"
+fi
 echo "BAKE_OK $IMAGE_REF"

@@ -4,10 +4,15 @@ Status: **lab-side gaps implemented** (branch `ci-migration-gaps`,
 2026-07-14): gaps #1 (`lab pull`), #4 (`--command-timeout`), #6 (`lab logs`
 workflow wiring), #9 (`golden-build.yml`), #11 (rename finalize), #12 (mount
 path in the format-lock) are closed in code, plus the `config_local.php`
-auto-seed and the gap-#2 validation lane (`full-stack-smoke.yml`). Still open:
-the external gates — suite `master` install blocker (PR #740), the GHCR app
-image publish (Phase 0 trigger), the `SUITE_CHECKOUT_TOKEN` secret, and the
-suite-repo shadow jobs (Phase 2+). Author date: 2026-07-14. Revised same day
+auto-seed and the gap-#2 validation lane. **Ownership decision (René,
+2026-07-14): the suite consumes lab, never the reverse** — the golden-build
+and full-stack-smoke workflows live in the SUITE repo (suite PR), checking
+out lab at a pinned ref via one read `LAB_TOKEN` secret; the golden image
+lives in the suite org's registry. Lab keeps only its own CI (`app-image.yml`,
+`golden-smoke.yml`). Still open: the external gates — suite `master` install
+blocker (PR #740), the GHCR app image publish (Phase 0 trigger), the
+`LAB_TOKEN` secret in the suite repo, and the suite-repo shadow test jobs
+(Phase 2+). Author date: 2026-07-14. Revised same day
 after a fact-check against lab `8b6174f` (`/data` mount cutover, new
 `logs`/`ps` commands) and suite `origin/master` (blocker re-verified, PR
 pointer fixed).
@@ -218,8 +223,9 @@ Consequences and how the design already handles them:
      probes CoW once; on a non-CoW filesystem (ext4 `ubuntu-latest`) it
      finalizes scratch→golden with a same-device `mv` (an O(1) rename, not a
      copy, so the "never silently full-copy" invariant holds; non-CoW AND
-     cross-device still dies). `golden-build.yml` places `SCRATCH` and
-     `LAB_GOLDEN_ROOT` under the same `RUNNER_TEMP` mount for exactly this.
+     cross-device still dies). The suite's `lab-golden-build.yml` places
+     `SCRATCH` and `LAB_GOLDEN_ROOT` under the same `RUNNER_TEMP` mount for
+     exactly this.
      `build-golden.sh` already uses `LAB_DATA_VOLUMES=1` + volume export so
      the *install* writes to native volumes, and it already
      `sudo sysctl -w vm.max_map_count=262144` on Linux for OpenSearch.
@@ -308,10 +314,11 @@ Ordered roughly by blocking severity.
    Likely no new `lab up --profile ci` flag is needed — that name comes from
    `golden-smoke.yml`'s header comment; the lifecycle doc just calls this the
    Phase-3 deliverable. Validate & harden, not build-from-scratch.
-   *Validation lane AUTHORED (2026-07-14):* `full-stack-smoke.yml` does exactly
-   (a)+(b)+(c): ci-restore → `lab generate` → `lab snapshot verify` (digests +
-   mount path) → plain `lab up` over the restored `LAB_DATA_DIR` → console/DB/
-   search/storefront asserts. Needs a golden + the app image for its first run.
+   *Validation lane AUTHORED (2026-07-14, lives in the SUITE repo):*
+   `lab-full-stack-smoke.yml` does exactly (a)+(b)+(c): ci-restore →
+   `lab generate` → `lab snapshot verify` (digests + mount path) → plain
+   `lab up` over the restored `LAB_DATA_DIR` → console/DB/search/storefront
+   asserts. Needs a golden + the app image for its first run.
 3. **Seeding on Linux is blocked by design (unchanged, but narrower).**
    `lab up --seed` → `seed-restore.sh` exits 3 on non-macOS. CI therefore
    consumes a `$DATA_DIR` already populated by `ci-restore.sh` and binds it via
@@ -335,9 +342,9 @@ Ordered roughly by blocking severity.
    `lab testing` for codeception.
 6. **Container-log capture + artifact upload — CLOSED (2026-07-14).**
    `lab logs`/`ps`/`restart`/`stop` exist since `8b6174f`; the on-failure
-   `lab logs --tail 2000` + `upload-artifact` wiring now ships in
-   `golden-build.yml` and `full-stack-smoke.yml` (the template the suite-side
-   test jobs copy), replacing `save-php-logs`/`spryker_ci_*_1`.
+   `lab logs --tail 2000` + `upload-artifact` wiring now ships in the suite's
+   `lab-golden-build.yml` and `lab-full-stack-smoke.yml` (the template the
+   suite-side test jobs copy), replacing `save-php-logs`/`spryker_ci_*_1`.
 7. **Frontend assets story for CI.** `_build-frontend` builds assets once and
    test jobs restore from cache. Lab builds assets on first boot via its own
    node:24 service (`--no-assets` skips). Either bake assets into the golden /
@@ -348,13 +355,17 @@ Ordered roughly by blocking severity.
    child exit code. But `lab up`/`lab up --seed` failure exit codes are not
    documented as a contract CI can gate on; the flaky-rerun + "don't mask a
    crash" logic lives in the suite workflow shell, not lab.
-9. **No automated golden-build/publish workflow — CLOSED (2026-07-14).**
-   `golden-build.yml` (weekly schedule + `workflow_dispatch`): suite checkout at
-   a pinned ref → `lab pull` → `lab snapshot build` (rename finalize on ext4) →
-   `bake-golden-image.sh` → push `ghcr.io/<repo>/lab-golden:<version>` → chained
-   `golden-smoke.yml` validation gate (now `workflow_call`-able). Requires the
-   `SUITE_CHECKOUT_TOKEN` secret (spryker/suite is private, different org) and
-   still depends on suite `master` installing cleanly (gap #10).
+9. **No automated golden-build/publish workflow — CLOSED (2026-07-14), lives
+   in the SUITE repo** (ownership decision: the suite consumes lab, never the
+   reverse — mirrors the suite CI's DockerSDK-checkout pattern).
+   `lab-golden-build.yml` (weekly schedule + `workflow_dispatch`): suite
+   checkout (own repo, free) + lab checkout at a pinned ref (`LAB_TOKEN`) →
+   `lab pull` → `lab snapshot build` (rename finalize on ext4) →
+   `bake-golden-image.sh` with `BAKE_PUSH=0` → **restore-validate the local
+   image first** (ci-restore + format-lock verify + datastore boot + asserts)
+   → only then push `ghcr.io/spryker/suite/lab-golden:<version>` (own-org
+   registry, plain `GITHUB_TOKEN`). Still depends on suite `master` installing
+   cleanly (gap #10).
 10. **Suite `master` cannot currently complete a plain install** (handover
     blocker): `api:generate` fails with a missing
     `NestedObjectPropertyMetadataFactory` class that only exists on an unmerged
@@ -414,8 +425,8 @@ Steps:
    at a pinned SHA, runs `build-golden.sh` (which now auto-seeds an absent
    `config/Shared/config_local.php` with the suite's committed dev-only OAuth
    values), then `bake-golden-image.sh` →
-   `docker push ghcr.io/<org>/lab-golden:<date>-<engine>`.
-   *DONE (2026-07-14):* `golden-build.yml` (gap #9).
+   `docker push ghcr.io/spryker/suite/lab-golden:<date>-<engine>`.
+   *DONE (2026-07-14):* the suite's `lab-golden-build.yml` (gap #9).
 3. Choose the build host per §3 (macOS self-hosted works today; a Linux runner
    needs the gap #11 rename-finalize fix first).
 
@@ -504,15 +515,18 @@ each test job `ci-restore.sh` (budget-gated full copy) → `lab snapshot verify`
 (format-lock) → `lab up` (bound to the restored data) → `lab testing`. The
 snapshot carries a complete search index, so per-job `sync:data`+drain disappears.
 
-**Implementation state (2026-07-14, branch `ci-migration-gaps`):** `lab pull`,
-`--command-timeout`, the rename finalize, the mount-path format-lock, the
-`config_local.php` auto-seed, `golden-build.yml`, and `full-stack-smoke.yml`
-are implemented; `golden-smoke.yml` is now callable as a gate. **What remains:**
-(1) publish the GHCR app image (run `app-image.yml` — Phase 0); (2) add the
-`SUITE_CHECKOUT_TOKEN` secret; (3) suite `master` must install cleanly again
-(missing classes sit on still-open suite PR #740) — then run `golden-build.yml`
-and `full-stack-smoke.yml` end to end; (4) the suite-repo shadow test jobs +
-sharding matrices (Phase 2/3) and the eventual DockerSDK retirement (Phase 4).
+**Implementation state (2026-07-14):** lab side (`ci-migration-gaps`, PR #7):
+`lab pull`, `--command-timeout`, the rename finalize, the mount-path
+format-lock, the `config_local.php` auto-seed, validate-before-push knobs in
+`ci-restore.sh`/`bake-golden-image.sh`. Suite side (suite PR): the consumer
+workflows `lab-golden-build.yml` and `lab-full-stack-smoke.yml` — the suite
+consumes lab, never the reverse. **What remains:** (1) publish the GHCR app
+image (run `app-image.yml` — Phase 0); (2) add the `LAB_TOKEN` secret to the
+suite repo (read PAT for spryker-sdk/spryker-lab code + packages); (3) suite
+`master` must install cleanly again (missing classes sit on still-open suite
+PR #740) — then dispatch `lab-golden-build.yml` and `lab-full-stack-smoke.yml`
+end to end; (4) the suite-repo shadow test jobs + sharding matrices (Phase
+2/3) and the eventual DockerSDK retirement (Phase 4).
 
 **Phased rollout headline:** publish app image (P0) → golden-build+bake job,
 gated by `golden-smoke.yml` (P1) → lab test jobs seeded from the golden, run in
