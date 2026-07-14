@@ -19,7 +19,7 @@ func TestCompose_Golden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c, "/tmp/lab-data")
+	got, err := Compose(c, "/tmp/lab-data", false)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestCompose_AssetsServiceMergedAndPinned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c, "/tmp/lab-data")
+	got, err := Compose(c, "/tmp/lab-data", false)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestCompose_DataDirBindMounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c, "/tmp/lab-data")
+	got, err := Compose(c, "/tmp/lab-data", false)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -121,6 +121,59 @@ func TestCompose_DataDirBindMounts(t *testing.T) {
 	}
 }
 
+// TestCompose_DataDirVolumesMode proves build-data-volume mode
+// (useDataVolumes, set by `lab snapshot build` via LAB_DATA_VOLUMES): the four
+// datastore sidecars back onto named Docker volumes instead of host binds, and
+// each volume is declared in the top-level volumes: block so compose creates
+// it. This is what lets a golden BUILD's install/publish write at VM-native
+// speed instead of paying macOS virtiofs's per-fsync cost on the host bind;
+// the build exports these volumes back onto the host golden store after
+// quiesce. No host-path bind mount for a data dir must remain.
+func TestCompose_DataDirVolumesMode(t *testing.T) {
+	c, err := deploy.Parse("../deploy/testdata/deploy.dev.yml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Compose(c, "/tmp/lab-data", true)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Volumes []string `yaml:"volumes"`
+		} `yaml:"services"`
+		Volumes map[string]any `yaml:"volumes"`
+	}
+	if err := yaml.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("emitted compose not valid YAML: %v", err)
+	}
+	// Each store's data mount is now a named volume, and that volume is declared.
+	want := map[string]string{
+		"database":        "db_data:/var/lib/mysql",
+		"session":         "session_data:/data",
+		"key_value_store": "key_value_store_data:/data",
+		"search":          "os_data:/usr/share/opensearch/data",
+	}
+	for svc, vol := range want {
+		found := false
+		for _, v := range parsed.Services[svc].Volumes {
+			if v == vol {
+				found = true
+			}
+			if strings.HasPrefix(v, "/tmp/lab-data/") {
+				t.Errorf("service %q still has a host bind %q in data-volume mode", svc, v)
+			}
+		}
+		if !found {
+			t.Errorf("service %q volumes = %v, want to include %q", svc, parsed.Services[svc].Volumes, vol)
+		}
+		volName := strings.SplitN(vol, ":", 2)[0]
+		if _, declared := parsed.Volumes[volName]; !declared {
+			t.Errorf("volume %q not declared in top-level volumes: %v", volName, parsed.Volumes)
+		}
+	}
+}
+
 // TestCompose_DatabaseMariaDBCnfMount proves the database sidecar mounts the
 // generated mariadb.cnf (schema-compat + bulk-import settings, mariadb.go)
 // read-only at the mariadb.conf.d path the image auto-includes, using the
@@ -131,7 +184,7 @@ func TestCompose_DatabaseMariaDBCnfMount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c, "/tmp/lab-data")
+	got, err := Compose(c, "/tmp/lab-data", false)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -164,7 +217,7 @@ func TestCompose_OpenSearchHeapExplicit512m(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got, err := Compose(c, "/tmp/lab-data")
+	got, err := Compose(c, "/tmp/lab-data", false)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
@@ -199,7 +252,7 @@ func TestCompose_DigestResolveError(t *testing.T) {
 		}
 		return prev(ref)
 	}
-	if _, err := Compose(c, "/tmp/lab-data"); err == nil {
+	if _, err := Compose(c, "/tmp/lab-data", false); err == nil {
 		t.Fatal("expected error, got nil")
 	} else if !strings.Contains(err.Error(), BrokerImage) {
 		t.Errorf("error %q does not name the missing image %q", err, BrokerImage)

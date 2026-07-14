@@ -270,7 +270,7 @@ func TestAppServices_EnvFileConsumesGeneratedSecrets(t *testing.T) {
 		t.Errorf("assets env_file = %v, want none (node:24 one-shot builder has no Spryker runtime)", assets.EnvFile)
 	}
 
-	sidecars, err := sidecarServices(c, "/tmp/lab-data")
+	sidecars, err := sidecarServices(c, "/tmp/lab-data", false)
 	if err != nil {
 		t.Fatalf("sidecarServices: %v", err)
 	}

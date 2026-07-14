@@ -20,8 +20,13 @@ import (
 // reproduces DockerSDK's schema-compatible charset/collation/sql-mode so
 // Spryker's schema installs unmodified. dataDir is threaded straight through
 // to Compose — see its doc comment.
-func Generate(c *deploy.Config, outDir, dataDir string) error {
-	compose, err := Compose(c, dataDir)
+// useDataVolumes (set only by `lab snapshot build` via LAB_DATA_VOLUMES) backs
+// the four data-dir sidecars onto fast native Docker volumes instead of host
+// bind mounts for a golden BUILD — see dataDirMount. It is false for every
+// normal/seeded `up`, which keeps the host bind DataDirStoreKeys' snapshot
+// contract needs.
+func Generate(c *deploy.Config, outDir, dataDir string, useDataVolumes bool) error {
+	compose, err := Compose(c, dataDir, useDataVolumes)
 	if err != nil {
 		return err
 	}

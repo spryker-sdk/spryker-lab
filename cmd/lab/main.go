@@ -64,6 +64,18 @@ var runExecPlan execPlanRunner = func(stdin io.Reader, stdout, stderr io.Writer,
 	return exec.NewRunner(stdin, stdout, stderr).Run(p, interactive)
 }
 
+// dataVolumesEnabled reports whether LAB_DATA_VOLUMES asks `up`/`generate` to
+// back the four data-dir sidecars onto fast native Docker volumes instead of
+// host bind mounts. Set only by `lab snapshot build` (build-golden.sh): a
+// golden BUILD's install/publish then writes at VM-native speed instead of
+// paying macOS virtiofs's per-fsync cost on the host bind; the build exports
+// those volumes back onto the host golden store after quiesce. Any non-empty
+// value other than "0"/"false" enables it.
+func dataVolumesEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("LAB_DATA_VOLUMES")))
+	return v != "" && v != "0" && v != "false"
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets|snapshot> --deploy <deploy.dev.yml> [--out <dir>]")
@@ -92,7 +104,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		if err := generate.Generate(cfg, *out, dataDir); err != nil {
+		if err := generate.Generate(cfg, *out, dataDir, dataVolumesEnabled()); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
@@ -137,17 +149,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		if err := generate.Generate(cfg, *out, dataDir); err != nil {
+		useDataVolumes := dataVolumesEnabled()
+		if err := generate.Generate(cfg, *out, dataDir, useDataVolumes); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
 		// MariaDB/OpenSearch initialize an empty dir fine, but the dir
 		// itself must already exist or compose up errors on the bind mount
 		// (Task 0 / Phase 1d snapshot contract — see DataDirStoreKeys).
-		for _, key := range generate.DataDirStoreKeys {
-			if err := os.MkdirAll(filepath.Join(dataDir, key), 0o755); err != nil {
-				fmt.Fprintf(stderr, "error: create data dir %s: %v\n", key, err)
-				return 1
+		// Skipped in build-data-volume mode: the data dirs are Docker volumes
+		// then, not host binds, so there is no host dir to pre-create.
+		if !useDataVolumes {
+			for _, key := range generate.DataDirStoreKeys {
+				if err := os.MkdirAll(filepath.Join(dataDir, key), 0o755); err != nil {
+					fmt.Fprintf(stderr, "error: create data dir %s: %v\n", key, err)
+					return 1
+				}
 			}
 		}
 		// project is resolved here (rather than after seeding, as before)

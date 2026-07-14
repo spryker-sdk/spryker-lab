@@ -51,6 +51,17 @@ cd "$(cd "$(dirname "$0")/../.." && pwd)"
 GOLDEN="$LAB_GOLDEN_ROOT/$VERSION"
 PROJECT="${LAB_PROJECT:-lab-$(basename "$PWD")}"
 
+# The four data-dir sidecars a golden snapshot carries (generate.DataDirStoreKeys).
+# In build-data-volume mode (LAB_DATA_VOLUMES=1, below) they back onto native
+# Docker volumes named "<project>_<store>_data" — docker compose's default
+# volume-name prefixing of the "<store>_data" declarations lab emits.
+BUILD_DATA_STORES="db session key_value_store os"
+cleanup_build_volumes() {
+  for _s in $BUILD_DATA_STORES; do
+    docker volume rm "${PROJECT}_${_s}_data" >/dev/null 2>&1 || true
+  done
+}
+
 # ---------------------------------------------------------------------------
 # OAuth prereq check — BEFORE any docker/lab invocation (cheap config check
 # first; a build that's going to fail in setup:init-db anyway should never
@@ -87,8 +98,18 @@ export SUITE_DIR
 # anonymous volumes, so the physical dirs are host-reachable for the
 # snapshot copy below. There is no --no-seed flag (seeding is opt-in --seed,
 # landing in a later task) — a bare `up` is already unseeded.
-log "lab up (fresh, data bound to $SCRATCH)"
-LAB_DATA_DIR="$SCRATCH" "$LAB" up --deploy "$SUITE_DIR/deploy.dev.yml" --out "$OUT" || die "lab up failed"
+log "lab up (fresh; data on native Docker volumes for a fast install, exported to $SCRATCH after quiesce)"
+# Build-data-volume mode: the four data-dir sidecars back onto native Docker
+# volumes instead of the macOS host bind under $SCRATCH, so install/publish
+# write at VM-native speed instead of paying virtiofs's per-fsync cost (which
+# on a slow host makes setup:init-db exceed the install's 600s command
+# timeout). The volumes are exported onto the host ($SCRATCH) after quiesce,
+# where the existing CoW copy into the golden store then runs unchanged. Drop
+# any stale volumes from a prior failed/killed build first, so the install
+# never runs on top of leftover data. LAB_DATA_DIR still names $SCRATCH — the
+# export target + CoW-copy source below.
+cleanup_build_volumes
+LAB_DATA_DIR="$SCRATCH" LAB_DATA_VOLUMES=1 "$LAB" up --deploy "$SUITE_DIR/deploy.dev.yml" --out "$OUT" || die "lab up failed"
 
 # 2) REAL install (TIMED) — the unenumerable importer/publisher. Exit code
 # checked directly on the `lab exec` call itself (no pipe in between, so
@@ -218,6 +239,26 @@ log "catalog OK (spy_product=$SKU_COUNT); search status=$SEARCH_GREEN page_docs=
 log "quiesce (lab down --timeout 120)"
 "$LAB" down --out "$OUT" --timeout 120 || die "lab down failed"
 
+# 5b) EXPORT the build data volumes onto the host ($SCRATCH). In
+# build-data-volume mode the install/publish wrote to native Docker volumes
+# (fast, no virtiofs per-fsync tax); the golden store lives on the host and
+# seed-restore CoW-clones from it, so the physical data dirs must land on the
+# host now. One bulk sequential copy per store via a throwaway helper — cheap
+# next to the random-write install it replaced — run AFTER quiesce so each
+# volume holds a cleanly shut-down, consistent data dir. `lab down` (compose
+# down, no -v) deliberately leaves the volumes intact for exactly this.
+log "export build data volumes -> $SCRATCH (host)"
+for store in $BUILD_DATA_STORES; do
+  vol="${PROJECT}_${store}_data"
+  docker volume inspect "$vol" >/dev/null 2>&1 \
+    || die "expected build data volume missing: $vol (did lab up run with LAB_DATA_VOLUMES=1?)"
+  rm -rf "${SCRATCH:?}/$store"
+  mkdir -p "$SCRATCH/$store"
+  docker run --rm -v "$vol":/src:ro -v "$SCRATCH/$store":/dst alpine \
+    sh -c 'cp -a /src/. /dst/' \
+    || die "volume export failed for $store ($vol -> $SCRATCH/$store)"
+done
+
 # 6) Measure sizes + CoW-copy each physical dir into the golden store (TIMED).
 # Every store's source is $SCRATCH/<store> — plain interpolation, no
 # associative array: macOS's default bash 3.2 has no `declare -A` and parses
@@ -257,6 +298,12 @@ for store in db session key_value_store os; do
   case "$verdict" in *NONE-full-copy*) die "non-CoW copy for $store ($verdict) on the host build path";; esac
 done
 s1=$(date +%s)
+
+# Build volumes have served their purpose — the physical data is now in $GOLDEN
+# via the CoW copy above. Drop them so they don't accumulate across builds
+# (done after the snapshot-timing window so `docker volume rm` never inflates
+# SNAPSHOT_SECONDS).
+cleanup_build_volumes
 
 # 7) Write metrics.env. Keys are exactly what Task 6's Go manifest writer
 # consumes — do not rename without updating that reader.

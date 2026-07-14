@@ -85,13 +85,32 @@ type composeFile struct {
 // to already exist.
 var DataDirStoreKeys = []string{"db", "session", "key_value_store", "os"}
 
-// dataDirVolume renders one sidecar's data-dir bind mount as a literal
-// absolute host path, e.g. "/home/x/.lab/data/lab-suite/db:/var/lib/mysql" —
-// deliberately NOT "${...}" runtime interpolation: the generated compose is
-// already machine-specific via digest pinning, and an unset var at
-// `docker compose exec` time would silently break the mount instead of
-// failing loudly at generate time.
-func dataDirVolume(dataDir, key, containerPath string) string {
+// dataDirVolumeName is the compose volume-declaration name for a data-dir
+// store in build-data-volume mode (LAB_DATA_VOLUMES). The `<project>_` prefix
+// docker compose adds is derived by the snapshot build script when it exports
+// these volumes back onto the host golden store after quiesce.
+func dataDirVolumeName(key string) string {
+	return key + "_data"
+}
+
+// dataDirMount renders one sidecar's data-dir mount. By default it is a
+// literal absolute host bind path, e.g.
+// "/home/x/.lab/data/lab-suite/db:/var/lib/mysql" — deliberately NOT "${...}"
+// runtime interpolation: the generated compose is already machine-specific via
+// digest pinning, and an unset var at `docker compose exec` time would
+// silently break the mount instead of failing loudly at generate time.
+//
+// In build-data-volume mode (useDataVolumes, set only by `lab snapshot build`
+// via LAB_DATA_VOLUMES) it renders a named Docker volume instead
+// ("db_data:/var/lib/mysql"), so a golden BUILD's install/publish writes at
+// VM-native speed rather than paying macOS virtiofs's per-fsync cost on the
+// host bind. This is build-only: normal/seeded `up` keeps the host bind that
+// DataDirStoreKeys' snapshot contract needs, and the build exports these
+// volumes back onto the host golden store after quiesce (build-golden.sh).
+func dataDirMount(dataDir, key, containerPath string, useDataVolumes bool) string {
+	if useDataVolumes {
+		return dataDirVolumeName(key) + ":" + containerPath
+	}
 	return filepath.Join(dataDir, key) + ":" + containerPath
 }
 
@@ -99,7 +118,7 @@ func dataDirVolume(dataDir, key, containerPath string) string {
 // file (the Phase-1a body of Compose, factored out so Compose can merge in
 // AppServices before marshaling). dataDir is the caller-resolved absolute
 // host dir backing DataDirStoreKeys' bind mounts (see Compose).
-func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeService, error) {
+func sidecarServices(c *deploy.Config, dataDir string, useDataVolumes bool) (map[string]composeService, error) {
 	dbImage, err := DatabaseImage(c.Services.Database.Engine, c.Services.Database.Version)
 	if err != nil {
 		return nil, err
@@ -117,7 +136,7 @@ func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeServic
 				"MARIADB_PASSWORD":      db.Password,
 			},
 			Volumes: []string{
-				dataDirVolume(dataDir, "db", "/var/lib/mysql"),
+				dataDirMount(dataDir, "db", "/var/lib/mysql", useDataVolumes),
 				// MariaDBCnf (mariadb.go) reproduces DockerSDK's
 				// schema-compatible charset/collation/sql-mode — the stock
 				// image's utf8mb4 default breaks long-VARCHAR foreign keys
@@ -135,12 +154,12 @@ func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeServic
 		"session": {
 			Image:   SessionImage,
 			Command: []string{"valkey-server", "--save", "1", "1", "--dir", "/data"},
-			Volumes: []string{dataDirVolume(dataDir, "session", "/data")},
+			Volumes: []string{dataDirMount(dataDir, "session", "/data", useDataVolumes)},
 		},
 		"key_value_store": {
 			Image:   KeyValueStoreImage,
 			Command: []string{"valkey-server", "--save", "1", "1", "--dir", "/data"},
-			Volumes: []string{dataDirVolume(dataDir, "key_value_store", "/data")},
+			Volumes: []string{dataDirMount(dataDir, "key_value_store", "/data", useDataVolumes)},
 		},
 		"broker": {
 			Image: BrokerImage,
@@ -191,7 +210,7 @@ func sidecarServices(c *deploy.Config, dataDir string) (map[string]composeServic
 				// adjusted later from measurement evidence.
 				"OPENSEARCH_JAVA_OPTS": "-Xms512m -Xmx512m",
 			},
-			Volumes: []string{dataDirVolume(dataDir, "os", "/usr/share/opensearch/data")},
+			Volumes: []string{dataDirMount(dataDir, "os", "/usr/share/opensearch/data", useDataVolumes)},
 		},
 		"mail": {
 			Image: MailImage,
@@ -232,8 +251,8 @@ func pinImages(services map[string]composeService) error {
 // four datastore sidecars' data dirs are bind-mounted (DataDirStoreKeys) —
 // the caller (cmd/lab's labDataDir()) resolves it once from LAB_DATA_DIR or
 // $HOME/.lab/data/<project>.
-func Compose(c *deploy.Config, dataDir string) ([]byte, error) {
-	services, err := sidecarServices(c, dataDir)
+func Compose(c *deploy.Config, dataDir string, useDataVolumes bool) ([]byte, error) {
+	services, err := sidecarServices(c, dataDir, useDataVolumes)
 	if err != nil {
 		return nil, err
 	}
@@ -244,13 +263,21 @@ func Compose(c *deploy.Config, dataDir string) ([]byte, error) {
 	if err := pinImages(services); err != nil {
 		return nil, err
 	}
+	// The npm cache volume is always declared; the four data-dir volumes are
+	// declared only in build-data-volume mode (see dataDirMount).
+	volumes := map[string]*struct{}{npmCacheVolume: nil}
+	if useDataVolumes {
+		for _, key := range DataDirStoreKeys {
+			volumes[dataDirVolumeName(key)] = nil
+		}
+	}
 	cf := composeFile{
 		Services: services,
 		Networks: map[string]composeNetwork{
 			"default":    {},
 			"lab-shared": {External: true},
 		},
-		Volumes: map[string]*struct{}{npmCacheVolume: nil},
+		Volumes: volumes,
 	}
 	return yaml.Marshal(cf)
 }
