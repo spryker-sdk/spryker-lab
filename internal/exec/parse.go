@@ -124,7 +124,7 @@ func parseSharedFlag(kind Kind, o *Options, a string, args []string, i *int) (bo
 		}
 		o.Interactive = true
 		*i++
-	case "--xdebug":
+	case "--xdebug", "-x":
 		// Amendment 7 (per-exec Xdebug): the core primitive is `exec`, but
 		// accepting it as a shared flag makes it harmless on console/testing/cli
 		// too instead of requiring four separate flag tables. The client host

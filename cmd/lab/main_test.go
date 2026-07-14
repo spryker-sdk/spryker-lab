@@ -90,14 +90,18 @@ func TestRun_NoArgs_PrintsUsageAndFails(t *testing.T) {
 	}
 }
 
-func TestRun_GenerateMissingDeploy_Fails(t *testing.T) {
+// TestRun_GenerateDefaultDeploy_MissingFileFails mirrors the `up` case: with
+// no --deploy, `generate` defaults to $SUITE_DIR/deploy.dev.yml (Phase A) and
+// fails with a clear read error when that file is absent.
+func TestRun_GenerateDefaultDeploy_MissingFileFails(t *testing.T) {
+	t.Setenv("SUITE_DIR", t.TempDir()) // empty dir: no deploy.dev.yml inside
 	var out, errBuf bytes.Buffer
 	code := run([]string{"generate"}, &out, &errBuf)
 	if code == 0 {
-		t.Fatalf("expected non-zero exit when --deploy missing")
+		t.Fatalf("expected non-zero exit when the defaulted deploy file is absent")
 	}
-	if !strings.Contains(errBuf.String(), "--deploy") {
-		t.Fatalf("expected --deploy in error, got %q", errBuf.String())
+	if !strings.Contains(errBuf.String(), "deploy.dev.yml") {
+		t.Fatalf("expected an error naming the defaulted deploy path, got %q", errBuf.String())
 	}
 }
 
@@ -214,13 +218,19 @@ func TestEnsureAppImage_PullFails_NamesTheLocalBuildFallback(t *testing.T) {
 	}
 }
 
-func TestRun_UpMissingDeploy_Fails(t *testing.T) {
+// TestRun_UpDefaultDeploy_MissingFileFails proves Phase A's terse default:
+// `lab up` with no --deploy falls back to $SUITE_DIR/deploy.dev.yml (rather
+// than a "--deploy is required" guard), and then fails with a clear read
+// error when that defaulted file is absent — reached at deploy.Parse, before
+// any docker interaction.
+func TestRun_UpDefaultDeploy_MissingFileFails(t *testing.T) {
+	t.Setenv("SUITE_DIR", t.TempDir()) // empty dir: no deploy.dev.yml inside
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"up"}, &out, &errBuf); code == 0 {
-		t.Fatalf("expected non-zero when --deploy missing")
+		t.Fatalf("expected non-zero when the defaulted deploy file is absent")
 	}
-	if !strings.Contains(errBuf.String(), "--deploy") {
-		t.Fatalf("expected --deploy error, got %q", errBuf.String())
+	if !strings.Contains(errBuf.String(), "deploy.dev.yml") {
+		t.Fatalf("expected an error naming the defaulted deploy path, got %q", errBuf.String())
 	}
 }
 

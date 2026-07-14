@@ -14,20 +14,29 @@ DockerSDK keeps production.
 
 ```bash
 cd spryker-lab
-go build -o lab ./cmd/lab
+make install          # `go install ./cmd/lab` -> puts `lab` on your $PATH
+                      # (or `make build` for ./lab in the repo root)
 
-# Point lab at your suite checkout (also mounted into the containers)
+# Point lab at your suite checkout (also mounted into the containers).
+# Defaults to $HOME/www/suite; --deploy defaults to $SUITE_DIR/deploy.dev.yml.
 export SUITE_DIR="$HOME/www/suite"
 
 # Bring the stack up: generates .lab/ (compose, env, Caddyfile), pulls the
 # published app image if none is present (no local 20-min build), starts the
 # front-proxy + ONE app container serving every entry-point + sidecars,
 # provisions the broker, and triggers the frontend assets build on first boot.
-./lab up --deploy "$SUITE_DIR/deploy.dev.yml"
+lab up                # bare form — uses the defaults above
+# lab up -x           # ...same, with web Xdebug enabled in the app container
+# lab up --deploy /path/to/deploy.dev.yml   # explicit override
 
 # Trust the local CA (prints instructions; --install actually installs it)
-./lab trust --install
+lab trust --install
 ```
+
+> **Installed `lab` (on `$PATH`) caveat:** everyday commands run from anywhere,
+> but `lab snapshot build` and `lab up --seed` resolve helper scripts relative
+> to the current directory. Run those two from the repo root, or export
+> `LAB_SCRIPTS_DIR=<repo>/scripts/snapshot`.
 
 The app image resolves in this order: `LAB_APP_IMAGE` env override →
 locally-built `spryker-lab/app:local` → auto-pull of the CI-published

@@ -78,21 +78,24 @@ func dataVolumesEnabled() bool {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets|snapshot> --deploy <deploy.dev.yml> [--out <dir>]")
+		fmt.Fprintln(stderr, "usage: lab <generate|up|down|trust|exec|console|cli|testing|jobs|assets|snapshot> [--deploy <deploy.dev.yml>] [--out <dir>]")
 		return 2
 	}
 	switch args[0] {
 	case "generate":
 		fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (required)")
+		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (default: $SUITE_DIR/deploy.dev.yml)")
 		out := fs.String("out", ".lab", "output directory")
+		xdebug := fs.Bool("x", false, "enable web Xdebug in the app container (equivalent to LAB_XDEBUG=on)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
 		if *deployPath == "" {
-			fmt.Fprintln(stderr, "error: --deploy is required")
-			return 2
+			*deployPath = defaultDeployPath()
+		}
+		if *xdebug {
+			os.Setenv("LAB_XDEBUG", "on")
 		}
 		cfg, err := deploy.Parse(*deployPath)
 		if err != nil {
@@ -113,13 +116,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (required)")
+		deployPath := fs.String("deploy", "", "path to deploy.dev.yml (default: $SUITE_DIR/deploy.dev.yml)")
 		out := fs.String("out", ".lab", "output directory")
 		noBrokerInit := fs.Bool("no-broker-init", false, "skip broker vhost/user/permissions provisioning and queue:setup")
 		noAssets := fs.Bool("no-assets", false, "skip the first-boot frontend assets build check/trigger")
 		seed := fs.Bool("seed", false, "CoW-clone a golden data set into the stack's data dirs before boot (Phase 1d)")
 		golden := fs.String("golden", "", "golden-set version to seed (default: newest set matching the running DB engine)")
 		migrate := fs.Bool("migrate", false, "apply pending migrations after a seeded boot instead of only warning (requires --seed)")
+		xdebug := fs.Bool("x", false, "enable web Xdebug in the app container (equivalent to LAB_XDEBUG=on)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
@@ -128,8 +132,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *deployPath == "" {
-			fmt.Fprintln(stderr, "error: --deploy is required")
-			return 2
+			*deployPath = defaultDeployPath()
+		}
+		if *xdebug {
+			os.Setenv("LAB_XDEBUG", "on")
 		}
 		cfg, err := deploy.Parse(*deployPath)
 		if err != nil {
