@@ -63,22 +63,62 @@ cleanup_build_volumes() {
 }
 
 # ---------------------------------------------------------------------------
-# OAuth prereq check — BEFORE any docker/lab invocation (cheap config check
-# first; a build that's going to fail in setup:init-db anyway should never
-# even bring up the stack). The suite defines the OAuth client/secret/key-
-# paths/ENCRYPTION_KEY only in config/Shared/common/config_oauth.php, which
-# only config_default-ci.php requires — a docker.dev install aborts in
-# setup:init-db without it. Lab does not write into the suite checkout
-# (auto-seeding is a tracked follow-up), so this is check-and-die, never
-# auto-write.
+# OAuth prereq — BEFORE any docker/lab invocation (cheap config check first;
+# a build that's going to fail in setup:init-db anyway should never even
+# bring up the stack). The suite defines the OAuth client/secret/key-paths/
+# ENCRYPTION_KEY only in config/Shared/common/config_oauth.php, which only
+# config_default-ci.php requires — a docker.dev install aborts in
+# setup:init-db without it.
+#
+# AUTO-SEED (Phase 1 follow-up, now closed): when config_local.php is absent
+# entirely, write the known-good dev-only file (gitignored). Every value in
+# it mirrors config the suite already COMMITS for dev (config_oauth.php's
+# dev-only client/secret/encryption key, the dev_only_*.key key pair,
+# config_local.dist.php's dev-console flag) — no secret is invented here.
+# A file that EXISTS but lacks OAUTH_CLIENT_IDENTIFIER is still a hard die:
+# it is user-owned config this script must not overwrite or append to.
 # ---------------------------------------------------------------------------
 CONFIG_LOCAL="$SUITE_DIR/config/Shared/config_local.php"
+if [ ! -e "$CONFIG_LOCAL" ]; then
+  log "seeding $CONFIG_LOCAL (absent; dev-only OAuth values mirrored from config_oauth.php)"
+  cat > "$CONFIG_LOCAL" <<'PHP'
+<?php
+
+declare(strict_types = 1);
+
+use Pyz\Shared\Console\ConsoleConstants;
+use Spryker\Shared\Http\HttpConstants;
+use Spryker\Shared\Oauth\OauthConstants;
+use Spryker\Shared\OauthCryptography\OauthCryptographyConstants;
+use Spryker\Shared\SecuritySystemUser\SecuritySystemUserConstants;
+
+// Seeded by spryker-lab's build-golden.sh: dev-only values mirroring the
+// suite's own committed dev config (config_oauth.php, config_local.dist.php).
+// Gitignored; safe to delete — it is re-seeded when absent.
+
+$config[OauthConstants::PRIVATE_KEY_PATH] = 'file://' . APPLICATION_ROOT_DIR . '/config/Zed/dev_only_private.key';
+$config[OauthConstants::PUBLIC_KEY_PATH] = 'file://' . APPLICATION_ROOT_DIR . '/config/Zed/dev_only_public.key';
+$config[OauthCryptographyConstants::PUBLIC_KEY_PATH] = 'file://' . APPLICATION_ROOT_DIR . '/config/Zed/dev_only_public.key';
+$config[OauthConstants::ENCRYPTION_KEY] = 'lxZFUEsBCJ2Yb14IF2ygAHI5N4+ZAUXXaSeeJm6+twsUmIen';
+$config[OauthConstants::OAUTH_CLIENT_IDENTIFIER] = 'frontend';
+$config[OauthConstants::OAUTH_CLIENT_SECRET] = 'abc123';
+
+$config[SecuritySystemUserConstants::AUTH_DEFAULT_CREDENTIALS]['yves_system']['token'] = 'JDJ5JDEwJFE0cXBwYnVVTTV6YVZXSnVmM2l1UWVhRE94WkQ4UjBUeHBEWTNHZlFRTEd4U2F6QVBqejQ2';
+
+$config[HttpConstants::URI_SIGNER_SECRET_KEY] = 'JDJ5JDEwJFE0cXBwYnVVTTV6YVZXSnVmM2l1UWVhRE94WkQ4UjBUeHBEWTNHZlFRTEd4U2F6QVBqejQ2';
+
+// From config_local.dist.php: registers dev-only console commands (e.g.
+// transfer:databuilder:generate) that the docker `build-development` install
+// section requires. Under docker.dev this flag otherwise defaults to
+// getenv('DEVELOPMENT_CONSOLE_COMMANDS') = false.
+$config[ConsoleConstants::ENABLE_DEVELOPMENT_CONSOLE_COMMANDS] = true;
+PHP
+fi
 if ! grep -q OAUTH_CLIENT_IDENTIFIER "$CONFIG_LOCAL" 2>/dev/null; then
-  die "OAuth is not configured for this suite checkout: $CONFIG_LOCAL is missing (or lacks) OAUTH_CLIENT_IDENTIFIER.
-A docker.dev install aborts in setup:init-db without it, and lab never writes into the suite checkout itself.
+  die "OAuth is not configured for this suite checkout: $CONFIG_LOCAL exists but lacks OAUTH_CLIENT_IDENTIFIER.
+A docker.dev install aborts in setup:init-db without it, and this script never overwrites an existing user-owned file.
 Fix: mirror the auth block of $SUITE_DIR/config/Shared/common/config_oauth.php into $CONFIG_LOCAL (gitignored),
-e.g. the \$config[OauthConstants::OAUTH_CLIENT_IDENTIFIER]/OAUTH_CLIENT_SECRET/OAUTH_KEY_PATHS/OAUTH_ENCRYPTION_KEY
-assignments — see config_oauth.php for the exact keys/shape — then re-run this script."
+or delete the file entirely and re-run — an absent file is auto-seeded with the known-good dev-only values."
 fi
 
 mkdir -p "$GOLDEN" "$SCRATCH"
@@ -259,11 +299,34 @@ for store in $BUILD_DATA_STORES; do
     || die "volume export failed for $store ($vol -> $SCRATCH/$store)"
 done
 
-# 6) Measure sizes + CoW-copy each physical dir into the golden store (TIMED).
+# 6) Measure sizes + finalize each physical dir into the golden store (TIMED).
 # Every store's source is $SCRATCH/<store> — plain interpolation, no
 # associative array: macOS's default bash 3.2 has no `declare -A` and parses
 # `[db]=…` as an arithmetic subscript (→ "db: unbound variable" under set -u).
-log "snapshot physical dirs -> $GOLDEN"
+#
+# Finalize-mode probe (CI gap #11): scratch→golden is pure PLACEMENT — the
+# volume export above already paid the one unavoidable copy onto the host.
+# On a CoW filesystem (APFS clonefile, reflink) the placement is a cheap CoW
+# copy and $SCRATCH stays intact. On a non-CoW filesystem (ext4 on
+# ubuntu-latest) a copy would be a hidden multi-GB full copy — instead, when
+# $SCRATCH and the golden store sit on the same device, each store is mv'd:
+# an O(1) rename, not a copy, so the "never silently full-copy" invariant
+# holds and a Linux CI runner can build goldens. Non-CoW AND cross-device
+# still dies — that placement has no honest cheap path; put SCRATCH and
+# LAB_GOLDEN_ROOT on the same filesystem. Darwin never probes: cp -c always
+# works on APFS (cow-copy.sh), and macOS stat has no -c flag anyway.
+FINALIZE=cow
+if [ "$(uname)" != "Darwin" ]; then
+  reflink_probe="$GOLDEN/.reflink-probe"
+  if cp --reflink=always "$COW" "$reflink_probe" 2>/dev/null; then
+    rm -f "$reflink_probe"
+  elif [ "$(stat -c %d "$SCRATCH")" = "$(stat -c %d "$GOLDEN")" ]; then
+    FINALIZE=move
+  else
+    die "golden store filesystem has no reflink and \$SCRATCH ($SCRATCH) is on a different device than \$GOLDEN ($GOLDEN) — placing the stores would be a hidden full copy. Put SCRATCH and LAB_GOLDEN_ROOT on the same filesystem (CI), or build on a reflink-capable fs."
+  fi
+fi
+log "snapshot physical dirs -> $GOLDEN (finalize=$FINALIZE)"
 s0=$(date +%s)
 : > "$GOLDEN/metrics.env"
 TOTAL=0
@@ -292,11 +355,20 @@ for store in db session key_value_store os; do
   sz=$(du -sk "$src" | awk '{print $1*1024}')
   TOTAL=$((TOTAL + sz))
   echo "SIZE_${store}_BYTES=$sz" >> "$GOLDEN/metrics.env"
-  verdict=$("$COW" "$src" "$GOLDEN/$store")
+  if [ "$FINALIZE" = move ]; then
+    # Same-device rename (probed above): zero-copy, consumes $SCRATCH/<store>
+    # — single-use on CI, and dev Macs never reach this branch (APFS CoW wins).
+    mv "$src" "$GOLDEN/$store"
+    verdict="FINALIZE=moved-same-device (zero-copy rename)"
+  else
+    verdict=$("$COW" "$src" "$GOLDEN/$store")
+    # Host build hard-fails a silent full copy, same as seed-restore.sh —
+    # unreachable after the probe above chose the mode, kept as belt-and-braces.
+    case "$verdict" in *NONE-full-copy*) die "non-CoW copy for $store ($verdict) on the host build path";; esac
+  fi
   echo "  $store: ${sz} bytes ($verdict)"
-  # Host build hard-fails a silent full copy, same as seed-restore.sh.
-  case "$verdict" in *NONE-full-copy*) die "non-CoW copy for $store ($verdict) on the host build path";; esac
 done
+echo "FINALIZE_MODE=$FINALIZE" >> "$GOLDEN/metrics.env"
 s1=$(date +%s)
 
 # Build volumes have served their purpose — the physical data is now in $GOLDEN

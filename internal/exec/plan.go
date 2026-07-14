@@ -2,6 +2,7 @@ package exec
 
 import (
 	"path/filepath"
+	"strconv"
 
 	"spryker-lab/internal/generate"
 )
@@ -66,6 +67,13 @@ func Plan(o Options) ExecPlan {
 		"--workdir", generate.SuiteMountPath, // suite mount (amendment 1); matches DockerSDK's /data
 		service,
 	)
+	if o.CommandTimeout > 0 {
+		// In-container wall-clock bound (CI gap #4): `timeout SECS CMD` is the
+		// syntax both busybox (alpine app image) and GNU coreutils accept; the
+		// default TERM signal lets the child shut down cleanly, and the
+		// non-zero timeout exit propagates through Run as the exit code.
+		argv = append(argv, "timeout", strconv.Itoa(o.CommandTimeout))
+	}
 	argv = append(argv, o.Bin)
 	argv = append(argv, o.Args...)
 	return ExecPlan{Argv: argv}

@@ -13,7 +13,7 @@ func TestListGolden(t *testing.T) {
 		if err := os.MkdirAll(l.SetDir(v), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := WriteManifest(l, v, "mariadb", "sha", imgs, Metrics{TotalSizeBytes: 1}); err != nil {
+		if err := WriteManifest(l, v, "mariadb", "sha", "/data", imgs, Metrics{TotalSizeBytes: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}

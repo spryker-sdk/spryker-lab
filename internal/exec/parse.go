@@ -2,6 +2,7 @@ package exec
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -122,6 +123,17 @@ func parseSharedFlag(kind Kind, o *Options, a string, args []string, i *int) (bo
 			return false, err
 		}
 		o.OutDir = v
+	case "--command-timeout":
+		// CI gap #4: bound the in-container command's wall clock (seconds).
+		v, err := valueOf(a)
+		if err != nil {
+			return false, err
+		}
+		secs, err := strconv.Atoi(v)
+		if err != nil || secs <= 0 {
+			return false, fmt.Errorf("flag %s needs a positive integer number of seconds, got %q", a, v)
+		}
+		o.CommandTimeout = secs
 	case "-i", "--interactive":
 		// Only `lab cli` and `lab exec -i` may allocate a TTY; console/testing
 		// are always non-interactive so they can never reopen the docker-exec

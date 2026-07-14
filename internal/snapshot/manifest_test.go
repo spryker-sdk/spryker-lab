@@ -11,10 +11,11 @@ var update = flag.Bool("update", false, "update golden files")
 
 func sampleManifest() Manifest {
 	return Manifest{
-		Version:  "2026-07-02-mariadb",
-		Engine:   "mariadb",
-		SuiteSHA: "abc1234",
-		BuiltAt:  "2026-07-02T06:00:00Z",
+		Version:      "2026-07-02-mariadb",
+		Engine:       "mariadb",
+		SuiteSHA:     "abc1234",
+		BuiltAt:      "2026-07-02T06:00:00Z",
+		AppMountPath: "/data",
 		Images: map[string]string{
 			"db":              "mariadb@sha256:1111111111111111111111111111111111111111111111111111111111111111",
 			"session":         "valkey/valkey@sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -85,5 +86,14 @@ func TestManifest_Validate(t *testing.T) {
 	delete(missing.Images, "key_value_store")
 	if err := missing.Validate(); err == nil {
 		t.Fatalf("expected error for missing key_value_store image")
+	}
+	// Missing app mount path must be rejected: Spryker bakes absolute suite
+	// paths into data/cache/** at install time, so a golden built at a
+	// different mount 500s at runtime — the /app→/data cutover proved verify
+	// must catch this, not the running stack.
+	noMount := sampleManifest()
+	noMount.AppMountPath = ""
+	if err := noMount.Validate(); err == nil || !strings.Contains(err.Error(), "app_mount_path") {
+		t.Fatalf("expected app_mount_path error, got %v", err)
 	}
 }

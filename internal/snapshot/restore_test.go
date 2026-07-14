@@ -13,16 +13,23 @@ func digestImages(suffix string) map[string]string {
 
 func TestVerifyGoldenForStack(t *testing.T) {
 	same := digestImages("1111111111111111111111111111111111111111111111111111111111111111")
-	m := &Manifest{Version: "v1", Engine: "mariadb", SuiteSHA: "abc", Images: same}
-	if err := VerifyGoldenForStack(m, same); err != nil {
-		t.Fatalf("matching digests must verify: %v", err)
+	m := &Manifest{Version: "v1", Engine: "mariadb", SuiteSHA: "abc", AppMountPath: "/data", Images: same}
+	if err := VerifyGoldenForStack(m, same, "/data"); err != nil {
+		t.Fatalf("matching digests + mount path must verify: %v", err)
 	}
 	// A different DB engine build (different digest) must be refused — physical
 	// dirs are format-locked to the exact engine build.
 	drift := digestImages("1111111111111111111111111111111111111111111111111111111111111111")
 	drift["db"] = "mariadb@sha256:9999999999999999999999999999999999999999999999999999999999999999"
-	if err := VerifyGoldenForStack(m, drift); err == nil {
+	if err := VerifyGoldenForStack(m, drift, "/data"); err == nil {
 		t.Fatal("expected refusal when db image digest drifts from the golden set")
+	}
+	// A golden built at a different suite mount path must be refused: install
+	// bakes absolute paths into data/cache/**, so booting it at another mount
+	// 500s at runtime (the /app→/data cutover). The lock must catch it here.
+	old := &Manifest{Version: "v1", Engine: "mariadb", SuiteSHA: "abc", AppMountPath: "/app", Images: same}
+	if err := VerifyGoldenForStack(old, same, "/data"); err == nil {
+		t.Fatal("expected refusal when the golden's app mount path differs from the stack's")
 	}
 }
 
@@ -36,10 +43,11 @@ func writeGoldenManifest(t *testing.T, root, version, engine string) {
 		t.Fatal(err)
 	}
 	m := Manifest{
-		Version:  version,
-		Engine:   engine,
-		SuiteSHA: "abc123",
-		Images:   digestImages("1111111111111111111111111111111111111111111111111111111111111111"),
+		Version:      version,
+		Engine:       engine,
+		SuiteSHA:     "abc123",
+		AppMountPath: "/data",
+		Images:       digestImages("1111111111111111111111111111111111111111111111111111111111111111"),
 	}
 	b, err := m.Marshal()
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"spryker-lab/internal/deploy"
 	"spryker-lab/internal/exec"
+	"spryker-lab/internal/generate"
 	"spryker-lab/internal/snapshot"
 	"spryker-lab/internal/stack"
 )
@@ -107,7 +108,7 @@ func seedStack(goldenRoot, version, project, composePath, dataDir string, stdout
 	if err != nil {
 		return nil, err
 	}
-	if err := snapshot.VerifyGoldenForStack(man, running); err != nil {
+	if err := snapshot.VerifyGoldenForStack(man, running, generate.SuiteMountPath); err != nil {
 		return nil, err
 	}
 
@@ -202,7 +203,7 @@ func runSnapshotVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	if err := snapshot.VerifyGoldenForStack(man, running); err != nil {
+	if err := snapshot.VerifyGoldenForStack(man, running, generate.SuiteMountPath); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}

@@ -685,7 +685,7 @@ func writeTestGolden(t *testing.T, root, version string) {
 	}
 	d := "@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	imgs := map[string]string{"db": "m" + d, "session": "v" + d, "key_value_store": "v" + d, "os": "o" + d}
-	if err := snapshot.WriteManifest(l, version, "mariadb", "sha", imgs, snapshot.Metrics{TotalSizeBytes: 1}); err != nil {
+	if err := snapshot.WriteManifest(l, version, "mariadb", "sha", generate.SuiteMountPath, imgs, snapshot.Metrics{TotalSizeBytes: 1}); err != nil {
 		t.Fatal(err)
 	}
 }

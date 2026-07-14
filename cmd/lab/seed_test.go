@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"spryker-lab/internal/exec"
+	"spryker-lab/internal/generate"
 	"spryker-lab/internal/snapshot"
 )
 
@@ -47,7 +48,7 @@ func writeGoldenSet(t *testing.T, goldenRoot, version, engine string) {
 	if err := os.MkdirAll(l.SetDir(version), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := snapshot.WriteManifest(l, version, engine, "goldensha", images, snapshot.Metrics{}); err != nil {
+	if err := snapshot.WriteManifest(l, version, engine, "goldensha", generate.SuiteMountPath, images, snapshot.Metrics{}); err != nil {
 		t.Fatalf("WriteManifest: %v", err)
 	}
 	// The golden set's physical store dirs: seed-restore.sh (stubbed out via

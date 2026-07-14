@@ -17,7 +17,7 @@ func writeGoldenSet(t *testing.T, l Layout, version string) {
 	}
 	d := "@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	imgs := map[string]string{"db": "m" + d, "session": "v" + d, "key_value_store": "v" + d, "os": "o" + d}
-	if err := WriteManifest(l, version, "mariadb", "sha", imgs, Metrics{TotalSizeBytes: 1}); err != nil {
+	if err := WriteManifest(l, version, "mariadb", "sha", "/data", imgs, Metrics{TotalSizeBytes: 1}); err != nil {
 		t.Fatal(err)
 	}
 }

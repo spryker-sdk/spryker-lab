@@ -3,12 +3,19 @@ package snapshot
 import "fmt"
 
 // VerifyGoldenForStack refuses to seed unless every physical store's recorded
-// image digest matches the image the current stack will boot. Physical data
-// dirs are format-locked to the exact engine build, so a digest drift means
-// the golden set's on-disk format is incompatible with the running engine.
-func VerifyGoldenForStack(m *Manifest, runningImages map[string]string) error {
+// image digest matches the image the current stack will boot AND the golden's
+// recorded suite mount path matches the stack's. Physical data dirs are
+// format-locked to the exact engine build, so a digest drift means the golden
+// set's on-disk format is incompatible with the running engine; a mount-path
+// drift means the absolute suite paths baked into data/cache/** point at a
+// path the stack doesn't mount — a runtime 500, not a boot failure, so it
+// must be caught here (the 2026-07 /app→/data cutover).
+func VerifyGoldenForStack(m *Manifest, runningImages map[string]string, stackMountPath string) error {
 	if err := m.Validate(); err != nil {
 		return err
+	}
+	if m.AppMountPath != stackMountPath {
+		return fmt.Errorf("golden set %q was built with the suite mounted at %s but the stack mounts it at %s — its data caches bake that absolute path in; rebuild the golden set", m.Version, m.AppMountPath, stackMountPath)
 	}
 	for _, s := range DataStores {
 		want := m.Images[s]

@@ -13,10 +13,11 @@ import (
 func makeGoldenSet(t *testing.T, l Layout, version string) Manifest {
 	t.Helper()
 	m := Manifest{
-		Version:  version,
-		Engine:   "mariadb",
-		SuiteSHA: "abc1234",
-		BuiltAt:  "2026-07-10T00:00:00Z",
+		Version:      version,
+		Engine:       "mariadb",
+		SuiteSHA:     "abc1234",
+		BuiltAt:      "2026-07-10T00:00:00Z",
+		AppMountPath: "/data",
 		Images: map[string]string{
 			"db":              "mariadb@sha256:aaaa",
 			"session":         "valkey/valkey@sha256:bbbb",
