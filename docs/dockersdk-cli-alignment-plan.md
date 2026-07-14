@@ -305,6 +305,26 @@ then the Go generator switch in lockstep, and bump/pin the image reference so a
 half-updated stack can't arise. Announce the cutover (developers re-`lab up` to
 pull the new image).
 
+**Migration caveat — invalidated caches & golden sets (verified the hard way).**
+Spryker bakes ABSOLUTE paths into its compiled caches (`data/cache/**`: the
+Symfony config-cache resource lists, the Twig template file lists, the DI
+container) and generates them during `install`. A stack/golden built at `/app`
+therefore carries `/app`-baked artifacts; after the mount moves to `/data` the
+app 500s with `filemtime(): stat failed for /app/...`. So the cutover is NOT
+just an image+code change — it also requires **regenerating install artifacts at
+`/data`**:
+- Do NOT try to patch a running stack by `rm -rf data/cache/*` and re-requesting:
+  `cache:clear`'s EventBehavior post-hook queries the DB (needs the Propel
+  runtime map) before the map is regenerated → a circular "Database map was not
+  initialized" abort. Confirmed.
+- The correct path is a **clean golden rebuild at `/data`** (`lab snapshot build`
+  after the image+code switch): a from-scratch install builds the Propel map
+  first, in order, and produces a `/data`-consistent golden. Any previously
+  shared golden set (built at `/app`) must be re-built and re-distributed.
+- Add this to the cutover announcement: developers on a seeded workflow must
+  re-import the new `/data` golden (or re-run `lab snapshot build`), not just
+  re-`lab up`.
+
 ---
 
 ## 4. Phased rollout recommendation
