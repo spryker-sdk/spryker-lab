@@ -1,6 +1,6 @@
 # Builds and publishes the multi-arch FrankenPHP app image to GHCR so no dev
 # machine ever pays the ~20-min extension-compile `docker build` — `lab up`
-# pulls ghcr.io/spryker-sdk/spryker-lab/app:latest (~280 MB) and retags it as
+# pulls ghcr.io/<owner>/spryker-lab/app:latest (~280 MB) and retags it as
 # spryker-lab/app:local when neither is present (cmd/lab ensureAppImage).
 #
 # Each architecture builds NATIVELY in parallel (ubuntu-latest for amd64,
@@ -22,8 +22,11 @@ permissions:
   contents: read
   packages: write
 
+# Namespace-agnostic: resolves to the repo owner (spryker-sdk upstream,
+# stereomon on the public-package bridge), so this one workflow publishes
+# correctly whichever repo/fork it runs in.
 env:
-  IMAGE: ghcr.io/spryker-sdk/spryker-lab/app
+  IMAGE: ghcr.io/${{ github.repository_owner }}/spryker-lab/app
 
 jobs:
   build:
