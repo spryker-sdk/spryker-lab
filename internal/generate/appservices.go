@@ -241,12 +241,18 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		Networks: map[string]*serviceNetwork{"default": nil},
 		Restart:  "unless-stopped",
 		// cli just sleeps forever — there is no web server inside it for
-		// anything to probe. Without this, it inherits AppImage's baked
-		// HEALTHCHECK (curl against :80/lab-health), which can never pass
-		// here and wedges `docker compose up --wait` forever (smoke
-		// finding, Task 8). `test: ["NONE"]` is compose-spec's documented
-		// equivalent of `healthcheck: {disable: true}`.
-		Healthcheck: &composeHealth{Test: []string{"NONE"}},
+		// anything to probe. It must not inherit AppImage's baked HEALTHCHECK
+		// (curl against :80/lab-health), which can never pass here and wedges
+		// `docker compose up --wait` forever (smoke finding, Task 8). But
+		// DISABLING it with `test: ["NONE"]` trades that hang for a fast
+		// failure: `up --wait` on the GitHub-runner's Compose reports such a
+		// service as "no healthcheck configured" and exits 1 the moment the
+		// real healthchecks settle. A trivial always-pass check overrides the
+		// baked probe AND gives --wait a condition that goes healthy at once.
+		Healthcheck: &composeHealth{
+			Test:     []string{"CMD-SHELL", "true"},
+			Interval: "5s", Timeout: "3s", Retries: 3,
+		},
 	}
 
 	workerEnv := map[string]string{}
@@ -284,8 +290,14 @@ func AppServices(c *deploy.Config) map[string]composeService {
 		// that would never go healthy and hang `docker compose up --wait`
 		// forever. The worker's liveness is the supervisor loop itself
 		// (lab-worker restarts queue:worker:start on exit); there is no HTTP
-		// surface or SIGUSR1 reload path to check (see AppServiceNames).
-		Healthcheck: &composeHealth{Test: []string{"NONE"}},
+		// surface or SIGUSR1 reload path to check (see AppServiceNames). A
+		// trivial always-pass check overrides the baked probe without the
+		// disabled-healthcheck ("NONE") variant that makes `up --wait` exit 1
+		// on the GitHub-runner's Compose (see the cli service above).
+		Healthcheck: &composeHealth{
+			Test:     []string{"CMD-SHELL", "true"},
+			Interval: "5s", Timeout: "3s", Retries: 3,
+		},
 	}
 	return out
 }

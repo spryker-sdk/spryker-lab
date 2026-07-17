@@ -185,7 +185,11 @@ services:
         restart: unless-stopped
         healthcheck:
             test:
-                - NONE
+                - CMD-SHELL
+                - "true"
+            interval: 5s
+            timeout: 3s
+            retries: 3
     database:
         image: mariadb@sha256:6818a32c188c773ea957bda676b762da0ede3d9af06375d67f4bc96c5b33c0a2
         environment:
@@ -310,7 +314,11 @@ services:
         restart: unless-stopped
         healthcheck:
             test:
-                - NONE
+                - CMD-SHELL
+                - "true"
+            interval: 5s
+            timeout: 3s
+            retries: 3
 networks:
     default: {}
     lab-shared:

@@ -43,11 +43,13 @@ func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 		t.Errorf("cli networks = %v, want [default]", cli.Networks)
 	}
 	// The cli service has nothing listening on :80 to probe, so it must not
-	// inherit AppImage's baked web healthcheck (smoke finding, Task 8):
-	// without this, `docker compose up --wait` hangs forever waiting for an
-	// unprobeable check to go healthy.
-	if cli.Healthcheck == nil || strings.Join(cli.Healthcheck.Test, " ") != "NONE" {
-		t.Errorf("cli healthcheck = %+v, want disabled (test: [NONE])", cli.Healthcheck)
+	// inherit AppImage's baked web healthcheck (smoke finding, Task 8) — but
+	// it also must not DISABLE the check (test: [NONE]), which the runner's
+	// Compose reports as "no healthcheck configured" and fails `up --wait` on.
+	// A trivial always-pass check overrides the baked probe and goes healthy
+	// at once, satisfying --wait on every Compose version.
+	if cli.Healthcheck == nil || strings.Join(cli.Healthcheck.Test, " ") != "CMD-SHELL true" {
+		t.Errorf("cli healthcheck = %+v, want always-pass (test: [CMD-SHELL true])", cli.Healthcheck)
 	}
 	// `docker compose exec` inherits only the container env, not a login
 	// shell — without a PATH override, none of the suite's vendor/bin
@@ -107,9 +109,11 @@ func TestAppServices_SingleAppPlusCliWorker(t *testing.T) {
 	}
 	// Same inherited-healthcheck wedge as cli (Task 8 smoke finding): the
 	// worker has nothing on :80 to probe, so it must not inherit AppImage's
-	// baked web healthcheck.
-	if worker.Healthcheck == nil || strings.Join(worker.Healthcheck.Test, " ") != "NONE" {
-		t.Errorf("worker healthcheck = %+v, want disabled (test: [NONE])", worker.Healthcheck)
+	// baked web healthcheck — and must not disable it (test: [NONE]) either,
+	// which fails `up --wait` on the runner's Compose. A trivial always-pass
+	// check overrides the baked probe and goes healthy at once.
+	if worker.Healthcheck == nil || strings.Join(worker.Healthcheck.Test, " ") != "CMD-SHELL true" {
+		t.Errorf("worker healthcheck = %+v, want always-pass (test: [CMD-SHELL true])", worker.Healthcheck)
 	}
 
 	app, ok := svcs["app"]
